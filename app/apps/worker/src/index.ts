@@ -1,6 +1,10 @@
 import { pathToFileURL } from "node:url";
 
-import { purgeStaleDeviceTokens, sendAttendanceRemindersForDate } from "@absensi/auth";
+import {
+  addDaysToDayKey,
+  purgeStaleDeviceTokens,
+  sendAttendanceRemindersForDate,
+} from "@absensi/auth";
 import { retryAuditOutbox, systemDb } from "@absensi/database";
 
 import {
@@ -29,7 +33,6 @@ export function startWorker(): WorkerHandle {
   const tokenTtlDays = positiveInt("DEVICE_TOKEN_TTL_DAYS", 60);
   const sentKeys = new Set<string>();
   let lastPurgeAt = 0;
-  let lastDateKey = "";
   let inFlight: Promise<void> | null = null;
   let stopped = false;
 
@@ -85,10 +88,12 @@ export function startWorker(): WorkerHandle {
     if (stopped || inFlight) return;
     inFlight = (async () => {
       const now = new Date();
-      const dateKey = localClock(now, "UTC").dateKey;
-      if (lastDateKey !== dateKey) {
-        sentKeys.clear();
-        lastDateKey = dateKey;
+      // Kunci reminder memakai tanggal lokal workspace. Prune hanya kunci yang
+      // lebih tua dari kemarin (UTC) agar pergantian hari tidak menghapus
+      // kunci untuk workspace dengan timezone di depan/belakang UTC.
+      const cutoffKey = addDaysToDayKey(localClock(now, "UTC").dateKey, -1);
+      for (const key of sentKeys) {
+        if (key.slice(0, 10) < cutoffKey) sentKeys.delete(key);
       }
       const purge = now.getTime() - lastPurgeAt >= 86_400_000;
       try {

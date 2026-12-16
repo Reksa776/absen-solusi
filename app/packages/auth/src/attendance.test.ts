@@ -78,6 +78,11 @@ async function record(
     accuracyMeters: 5,
     isMockLocation: false,
     deviceInfo: "test-device",
+    deviceIdentity: {
+      deviceId: "test-device-id",
+      deviceName: "Test Device",
+      platform: "ANDROID",
+    },
     photo: { bytes: JPEG, filename: "selfie.jpg", contentType: "image/jpeg" },
     ip: "203.0.113.55",
     userAgent: "attendance-test",
@@ -178,12 +183,12 @@ test("A4: mock location 403 MOCK_LOCATION_DETECTED", async () => {
 
 test("A5: multi sesi check-in/out berulang pada hari yang sama", async () => {
   const tenant = await tenantWithOffice();
-  const first = await record(tenant.ctx, { now: new Date(Date.now() - 7_200_000) });
+  const first = await record(tenant.ctx, { now: new Date("2026-11-20T02:00:00.000Z") });
   const firstOut = await record(tenant.ctx, {
     type: "CHECK_OUT",
-    now: new Date(Date.now() - 3_600_000),
+    now: new Date("2026-11-20T03:00:00.000Z"),
   });
-  const second = await record(tenant.ctx, { now: new Date() });
+  const second = await record(tenant.ctx, { now: new Date("2026-11-20T04:00:00.000Z") });
   const rows = await db.attendanceLog.findMany({
     where: { tenantId: tenant.tenantId },
     orderBy: { timestampServer: "asc" },
@@ -195,10 +200,10 @@ test("A5: multi sesi check-in/out berulang pada hari yang sama", async () => {
 
 test("A6: check-out setelah check-in berhasil dan menulis audit attendance.check_out", async () => {
   const tenant = await tenantWithOffice();
-  const checkIn = await record(tenant.ctx);
+  const checkIn = await record(tenant.ctx, { now: new Date("2026-11-20T02:00:00.000Z") });
   const checkOut = await record(tenant.ctx, {
     type: "CHECK_OUT",
-    now: new Date(Date.now() + 8 * 3600_000),
+    now: new Date("2026-11-20T10:00:00.000Z"),
     accuracyMeters: 7,
   });
   const rows = await db.attendanceLog.findMany({ where: { tenantId: tenant.tenantId } });
@@ -335,7 +340,7 @@ test("A10: Pola Kerja overnight mengaitkan check-out pagi H+1 ke workDate H", as
   });
   const checkOut = await record(tenant.ctx, {
     type: "CHECK_OUT",
-    now: new Date("2026-11-20T23:05:00.000Z"),
+    now: new Date("2026-11-20T22:55:00.000Z"),
   });
   assert.equal(checkIn.workDate, "2026-11-20");
   assert.equal(checkOut.workDate, "2026-11-20");

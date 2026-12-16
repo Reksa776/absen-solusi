@@ -253,8 +253,13 @@ export async function reviewOvertime(input: {
         resolved?.step !== undefined &&
         resolved?.step !== null &&
         resolved.step.level < resolved.totalSteps;
-      const row = await tx.overtimeRequest.update({
-        where: { tenantId_id: { tenantId: input.ctx.tenantId, id: existing.id } },
+      const updatedRows = await tx.overtimeRequest.updateMany({
+        where: {
+          id: existing.id,
+          tenantId: input.ctx.tenantId,
+          status: "PENDING",
+          currentApprovalLevel: existing.currentApprovalLevel,
+        },
         data: {
           status:
             action === "APPROVE"
@@ -267,6 +272,12 @@ export async function reviewOvertime(input: {
           reviewedAt: input.now ?? new Date(),
           rejectionReason: action === "REJECT" ? rejectionReason : null,
         },
+      });
+      if (updatedRows.count !== 1) {
+        throw new HttpError(409, "ALREADY_REVIEWED", "Pengajuan sudah direview");
+      }
+      const row = await tx.overtimeRequest.findFirstOrThrow({
+        where: { id: existing.id },
         include: { member: { include: { user: { select: { name: true } } } } },
       });
       const overtimeDate = existing.date.toISOString().slice(0, 10);

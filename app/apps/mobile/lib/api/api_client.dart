@@ -25,6 +25,7 @@ import '../models/warning_letter.dart';
 import '../models/work_permit.dart';
 import '../models/work_plan.dart';
 import '../services/device_identity_service.dart';
+import '../services/offline_attendance_queue.dart';
 import '../services/token_store.dart';
 
 class ApiException implements Exception {
@@ -207,6 +208,8 @@ class ApiClient {
       Uri.parse('$baseUrl/api/attendance/$action'),
     );
     request.headers.addAll(await _authHeaders());
+    // Check-in/out mobile online selalu membawa Idempotency-Key unik.
+    request.headers['idempotency-key'] = createIdempotencyKey();
     request.fields.addAll({
       'latitude': '$latitude',
       'longitude': '$longitude',

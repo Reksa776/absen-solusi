@@ -260,14 +260,20 @@ export async function reviewProfilePhoto(input: {
       if (member.photoStatus !== "PENDING") {
         throw new HttpError(409, "PHOTO_ALREADY_REVIEWED", "Foto sudah direview");
       }
-      const updated = await tx.workspaceMember.update({
-        where: { tenantId_id: { tenantId: input.ctx.tenantId, id: member.id } },
+      const updatedRows = await tx.workspaceMember.updateMany({
+        where: { id: member.id, tenantId: input.ctx.tenantId, photoStatus: "PENDING" },
         data: {
           photoStatus: action === "APPROVE" ? "APPROVED" : "REJECTED",
           photoReviewedAt: now,
           photoReviewedByMemberId: input.ctx.memberId,
           photoRejectionReason: action === "REJECT" ? reason : null,
         },
+      });
+      if (updatedRows.count !== 1) {
+        throw new HttpError(409, "PHOTO_ALREADY_REVIEWED", "Foto sudah direview");
+      }
+      const updated = await tx.workspaceMember.findFirstOrThrow({
+        where: { id: member.id },
         include: PHOTO_INCLUDE,
       });
       await createInAppNotification(tx, {

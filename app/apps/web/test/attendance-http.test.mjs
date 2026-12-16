@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createHash, randomInt } from "node:crypto";
+import { createHash, randomInt, randomUUID } from "node:crypto";
 import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -46,7 +46,15 @@ function form(fields) {
 async function attendance(path, token, fields, extraHeaders = {}) {
   const response = await fetch(`${baseUrl}${path}`, {
     method: "POST",
-    headers: { authorization: `Bearer ${token}`, connection: "close", ...extraHeaders },
+    headers: {
+      authorization: `Bearer ${token}`,
+      connection: "close",
+      "x-device-id": "attendance-http-device",
+      "x-device-name": "HTTP Test Device",
+      "x-device-platform": "ANDROID",
+      "idempotency-key": `http-${randomUUID()}`,
+      ...extraHeaders,
+    },
     body: form(fields),
   });
   return { response, body: await response.json() };
@@ -182,9 +190,9 @@ test("HTTP: check-in/out, status error, riwayat, audit, dan foto nyata", { timeo
   assert.equal(metadata.includes(String(OFFICE.longitude)), false);
   assert.equal(metadata.includes(row.photoHash), false);
 
-  const secondSession = await attendance("/api/attendance/check-in", tenantA.ownerToken, inside);
-  assert.equal(secondSession.response.status, 201);
-  assert.notEqual(secondSession.body.id, created.body.id);
+  const duplicate = await attendance("/api/attendance/check-in", tenantA.ownerToken, inside);
+  assert.equal(duplicate.response.status, 409);
+  assert.equal(duplicate.body.error.code, "ALREADY_CHECKED_IN");
 
   const checkout = await attendance("/api/attendance/check-out", tenantA.ownerToken, {
     ...inside,
@@ -195,6 +203,11 @@ test("HTTP: check-in/out, status error, riwayat, audit, dan foto nyata", { timeo
     where: { action: "attendance.check_out", resourceId: checkout.body.id },
   });
   assert.ok(checkoutAudit);
+
+  // Setelah check-out, check-in berikutnya pada hari sama menjadi sesi baru.
+  const secondSession = await attendance("/api/attendance/check-in", tenantA.ownerToken, inside);
+  assert.equal(secondSession.response.status, 201);
+  assert.notEqual(secondSession.body.id, created.body.id);
 
   const outside = await attendance("/api/attendance/check-in", tenantB.ownerToken, {
     ...inside,
@@ -296,11 +309,19 @@ test("HTTP-2: Idempotency-Key mengembalikan log yang sama dan audit offline_sync
   assert.equal(audits.length, 1);
   assert.equal(audits[0].metadata.offline_synced, true);
 
+  const closed = await attendance("/api/attendance/check-out", employee.token, fields);
+  assert.equal(closed.response.status, 200);
   const different = await attendance("/api/attendance/check-in", employee.token, fields, {
     "idempotency-key": "offline-other-key-0001",
   });
   assert.equal(different.response.status, 201);
   assert.notEqual(different.body.id, first.body.id);
+
+  const missingKey = await attendance("/api/attendance/check-out", employee.token, fields, {
+    "idempotency-key": "",
+  });
+  assert.equal(missingKey.response.status, 400);
+  assert.equal(missingKey.body.error.code, "IDEMPOTENCY_KEY_REQUIRED");
 
   const invalid = await attendance("/api/attendance/check-out", employee.token, fields, {
     "idempotency-key": "bad key!",

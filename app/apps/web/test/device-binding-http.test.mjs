@@ -66,6 +66,7 @@ async function attendance(path, token, device, fields = {}) {
     headers: {
       authorization: `Bearer ${token}`,
       connection: "close",
+      "idempotency-key": `dev-${randomUUID()}`,
       ...identity(device),
     },
     body: form(fields),

@@ -41,6 +41,9 @@ export default async function PayrollPage({
     "Hadir",
     "Office",
     "WFH",
+    "WFC",
+    "Cuti",
+    "Izin",
     "Libur",
     "Weekend",
     "Alpha",
@@ -110,6 +113,9 @@ export default async function PayrollPage({
                   <td className="num">{member.presentDays}</td>
                   <td className="num">{member.officeDays}</td>
                   <td className="num">{member.wfhDays}</td>
+                  <td className="num">{member.wfcDays}</td>
+                  <td className="num">{member.leaveDays}</td>
+                  <td className="num">{member.permitDays}</td>
                   <td className="num">{member.holidayDays}</td>
                   <td className="num">{member.weekendDays}</td>
                   <td className="num">{member.absentDays}</td>
@@ -121,7 +127,7 @@ export default async function PayrollPage({
               ))}
               {summary.members.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="empty">
+                  <td colSpan={14} className="empty">
                     Tidak ada karyawan aktif pada periode ini.
                   </td>
                 </tr>
@@ -133,6 +139,9 @@ export default async function PayrollPage({
                 <td className="num">{summary.totals.presentDays}</td>
                 <td className="num">{summary.totals.officeDays}</td>
                 <td className="num">{summary.totals.wfhDays}</td>
+                <td className="num">{summary.totals.wfcDays}</td>
+                <td className="num">{summary.totals.leaveDays}</td>
+                <td className="num">{summary.totals.permitDays}</td>
                 <td className="num">{summary.totals.holidayDays}</td>
                 <td className="num">{summary.totals.weekendDays}</td>
                 <td className="num">{summary.totals.absentDays}</td>

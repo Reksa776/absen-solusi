@@ -483,8 +483,13 @@ export async function reviewWorkPermit(input: {
         status = "REJECTED";
       }
 
-      const row = await tx.workPermit.update({
-        where: { tenantId_id: { tenantId: input.ctx.tenantId, id: existing.id } },
+      const updatedRows = await tx.workPermit.updateMany({
+        where: {
+          id: existing.id,
+          tenantId: input.ctx.tenantId,
+          status: "PENDING",
+          currentApprovalLevel: existing.currentApprovalLevel,
+        },
         data: {
           status,
           currentApprovalLevel: nextLevel,
@@ -492,6 +497,12 @@ export async function reviewWorkPermit(input: {
           reviewedAt: now,
           rejectionReason: action === "REJECT" ? rejectionReason : null,
         },
+      });
+      if (updatedRows.count !== 1) {
+        throw new HttpError(409, "ALREADY_REVIEWED", "Izin kerja sudah direview");
+      }
+      const row = await tx.workPermit.findFirstOrThrow({
+        where: { id: existing.id },
         include: INCLUDE,
       });
       const permitStart = existing.startDate.toISOString().slice(0, 10);

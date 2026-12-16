@@ -239,14 +239,20 @@ export async function registerLoginDevice(input: {
   );
 }
 
-/** Dipanggil sebelum absensi. Tanpa header perangkat, klien lama tetap diizinkan. */
+/** Dipanggil sebelum absensi. Identitas perangkat wajib (fail-closed). */
 export async function assertAttendanceDevice(input: {
   ctx: TenantContext;
   identity: DeviceIdentity | null;
   ip?: string | null;
   userAgent?: string | null;
 }): Promise<MemberDeviceSummary | null> {
-  if (!input.identity) return null;
+  if (!input.identity) {
+    throw new HttpError(
+      400,
+      "DEVICE_REQUIRED",
+      "Identitas perangkat wajib dikirim untuk absensi",
+    );
+  }
   const identity = input.identity;
   const now = new Date();
   // Simpan/refresh perangkat di transaksi yang commit. Error 403 dilempar

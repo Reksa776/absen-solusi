@@ -9,6 +9,7 @@ import {
   type WorkPatternRuleIndex,
 } from "./work-pattern-schedule.js";
 import { assertWorkspaceReadClaim } from "./workspaces.js";
+import { dayKeyToDate, zonedDateKey } from "./zoned-day.js";
 
 export const LATE_TOLERANCE_MINUTES_DEFAULT = 15;
 export const BREAK_MINUTES_DEFAULT = 60;
@@ -20,6 +21,10 @@ export const DASHBOARD_STATUSES = [
   "ON_SITE",
   "ABSENT",
   "HOLIDAY",
+  "LEAVE",
+  "WFH",
+  "WFC",
+  "PERMIT",
 ] as const;
 export type DashboardStatusFilter = (typeof DASHBOARD_STATUSES)[number];
 export const MONTHLY_STATUSES = [
@@ -129,7 +134,11 @@ export type DashboardMemberStatus =
   | "LATE"
   | "ON_SITE"
   | "ABSENT"
-  | "HOLIDAY";
+  | "HOLIDAY"
+  | "LEAVE"
+  | "WFH"
+  | "WFC"
+  | "PERMIT";
 
 export type DashboardMember = {
   memberId: string;
@@ -177,9 +186,7 @@ export type TodayDashboardInput = {
  */
 export async function getTodayDashboard(input: TodayDashboardInput): Promise<TodayDashboard> {
   assertWorkspaceReadClaim(input.ctx, input.workspaceId);
-  const date = input.date
-    ? parseReportDay(input.date, "date")
-    : startOfUtcDay(input.now ?? new Date());
+  const requestedDate = input.date ? parseReportDay(input.date, "date") : null;
   if (input.memberId && !isUuid(input.memberId)) {
     throw new HttpError(400, "INVALID_MEMBER", "Parameter memberId tidak valid");
   }
@@ -195,7 +202,14 @@ export async function getTodayDashboard(input: TodayDashboardInput): Promise<Tod
   const tolerance = lateToleranceMinutes();
 
   return withTenant(input.ctx, async (db) => {
-    const [members, groupedLogs, holiday, office, correctionsPending, patternAssignments] =
+    const office = await db.officeLocation.findFirst({
+      where: { isActive: true },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    });
+    const date =
+      requestedDate ??
+      dayKeyToDate(zonedDateKey(input.now ?? new Date(), office?.timezone ?? "UTC"));
+    const [members, logs, holiday, correctionsPending, patternAssignments, leaves, remoteRequests, permits] =
       await Promise.all([
       db.workspaceMember.findMany({
         where: {
@@ -209,31 +223,45 @@ export async function getTodayDashboard(input: TodayDashboardInput): Promise<Tod
         },
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       }),
-      // SQL groupBy: satu baris per (member, type) dengan waktu paling awal.
-      db.attendanceLog.groupBy({
-        by: ["memberId", "type"],
+      db.attendanceLog.findMany({
         where: { workDate: date, type: { in: ["CHECK_IN", "CHECK_OUT"] } },
-        _min: { timestampServer: true },
+        orderBy: [{ timestampServer: "asc" }, { id: "asc" }],
+        select: { memberId: true, type: true, timestampServer: true },
       }),
       db.workspaceHoliday.findFirst({ where: { date } }),
-      db.officeLocation.findFirst({
-        where: { isActive: true },
-        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-      }),
       db.correctionRequest.count({ where: { status: "PENDING" } }),
       db.workPatternAssignment.findMany({
         include: { workPattern: { include: { days: true } } },
       }),
+      db.leaveRequest.findMany({
+        where: { status: "APPROVED", startDate: { lte: date }, endDate: { gte: date } },
+        select: { memberId: true },
+      }),
+      db.wfhRequest.findMany({
+        where: { status: "APPROVED", date },
+        select: { memberId: true, workMode: true },
+      }),
+      db.workPermit.findMany({
+        where: { status: "APPROVED", startDate: { lte: date }, endDate: { gte: date } },
+        select: { memberId: true },
+      }),
     ]);
     const patternIndex = createWorkPatternRuleIndex(patternAssignments);
-    const dateKey = formatDay(date);
+    const onLeave = new Set(leaves.map((row) => row.memberId));
+    const remoteByMember = new Map(
+      remoteRequests.map((row) => [row.memberId, row.workMode === "WFC" ? "WFC" : "WFH"]),
+    );
+    const onPermit = new Set(permits.map((row) => row.memberId));
 
-    const byMember = new Map<string, { checkIn?: Date; checkOut?: Date }>();
-    for (const row of groupedLogs) {
+    const byMember = new Map<
+      string,
+      { checkIn?: Date; checkOut?: Date; latestType?: string }
+    >();
+    for (const row of logs) {
       const entry = byMember.get(row.memberId) ?? {};
-      const timestamp = row._min.timestampServer;
-      if (row.type === "CHECK_IN" && !entry.checkIn && timestamp) entry.checkIn = timestamp;
-      if (row.type === "CHECK_OUT" && !entry.checkOut && timestamp) entry.checkOut = timestamp;
+      if (row.type === "CHECK_IN" && !entry.checkIn) entry.checkIn = row.timestampServer;
+      if (row.type === "CHECK_OUT") entry.checkOut = row.timestampServer;
+      entry.latestType = row.type;
       byMember.set(row.memberId, entry);
     }
 
@@ -256,11 +284,20 @@ export async function getTodayDashboard(input: TodayDashboardInput): Promise<Tod
               : 0
           : 0;
       const scheduled = isScheduledWorkday(rule, date.getUTCDay());
+      const remoteMode = remoteByMember.get(member.id);
       const status: DashboardMemberStatus = !checkIn
         ? holiday || !scheduled
           ? "HOLIDAY"
-          : "ABSENT"
-        : !checkOut
+          : onLeave.has(member.id)
+            ? "LEAVE"
+            : remoteMode === "WFC"
+              ? "WFC"
+              : remoteMode === "WFH"
+                ? "WFH"
+                : onPermit.has(member.id)
+                  ? "PERMIT"
+                  : "ABSENT"
+        : entry?.latestType === "CHECK_IN"
           ? "ON_SITE"
           : lateMinutes > 0
             ? "LATE"
@@ -525,6 +562,17 @@ function matchesMonthlyFilter(day: MonthlyDay, filter: string | undefined): bool
   return day.status === normalized;
 }
 
+type DaySession = { checkIn: Date; checkOut?: Date };
+
+type DayAttendance = {
+  checkIn?: Date;
+  checkOut?: Date;
+  workMode?: string;
+  sessions: DaySession[];
+  open: boolean;
+  anomaly: boolean;
+};
+
 function indexLogs(
   logs: Array<{
     memberId: string;
@@ -533,19 +581,30 @@ function indexLogs(
     timestampServer: Date;
     workMode: string;
   }>,
-): Map<string, { checkIn?: Date; checkOut?: Date; workMode?: string }> {
-  const byMemberDay = new Map<
-    string,
-    { checkIn?: Date; checkOut?: Date; workMode?: string }
-  >();
+): Map<string, DayAttendance> {
+  const byMemberDay = new Map<string, DayAttendance>();
   for (const log of logs) {
     const key = `${log.memberId}:${formatDay(log.workDate)}`;
-    const entry = byMemberDay.get(key) ?? {};
-    if (log.type === "CHECK_IN" && !entry.checkIn) {
-      entry.checkIn = log.timestampServer;
-      entry.workMode = log.workMode;
+    const entry =
+      byMemberDay.get(key) ?? { sessions: [], open: false, anomaly: false };
+    if (log.type === "CHECK_IN") {
+      if (!entry.checkIn) {
+        entry.checkIn = log.timestampServer;
+        entry.workMode = log.workMode;
+      }
+      if (entry.open) entry.anomaly = true;
+      entry.sessions.push({ checkIn: log.timestampServer });
+      entry.open = true;
+    } else if (log.type === "CHECK_OUT") {
+      entry.checkOut = log.timestampServer;
+      if (!entry.open) {
+        entry.anomaly = true;
+      } else {
+        const session = entry.sessions[entry.sessions.length - 1];
+        if (session) session.checkOut = log.timestampServer;
+        entry.open = false;
+      }
     }
-    if (log.type === "CHECK_OUT" && !entry.checkOut) entry.checkOut = log.timestampServer;
     byMemberDay.set(key, entry);
   }
   return byMemberDay;
@@ -553,7 +612,7 @@ function indexLogs(
 
 function buildMonthlyDays(
   memberId: string,
-  byMemberDay: Map<string, { checkIn?: Date; checkOut?: Date; workMode?: string }>,
+  byMemberDay: Map<string, DayAttendance>,
   build: MonthlyBuild,
 ): MonthlyDay[] {
   const breakMins = breakMinutes();
@@ -566,6 +625,15 @@ function buildMonthlyDays(
     const leave = build.leaveByMemberDay.get(key);
     const permit = build.permitByMemberDay.get(key);
     const isFuture = date.getTime() > build.today.getTime();
+    let sessionMinutes = 0;
+    let anomaly = entry?.anomaly === true;
+    for (const session of entry?.sessions ?? []) {
+      if (!session.checkOut) continue;
+      const difference = session.checkOut.getTime() - session.checkIn.getTime();
+      if (difference < 0) anomaly = true;
+      else sessionMinutes += difference / 60_000;
+    }
+    const hasOpenSession = entry?.open === true;
     const weekday = date.getUTCDay();
     const rule = workPatternRuleFor(build.workPatternIndex, memberId, date);
     const scheduled = isScheduledWorkday(rule, weekday);
@@ -618,12 +686,12 @@ function buildMonthlyDays(
           : permit
             ? "PERMIT"
             : "ABSENT";
-    } else if (!checkOut) {
+    } else if (hasOpenSession) {
       status = "INCOMPLETE";
-    } else if (checkOut.getTime() < checkIn.getTime()) {
+    } else if (anomaly) {
       status = "ANOMALY";
     } else {
-      const rawHours = (checkOut.getTime() - checkIn.getTime()) / 3_600_000;
+      const rawHours = sessionMinutes / 60;
       workHours = roundHours(rawHours > 6 ? rawHours - breakMins / 60 : rawHours);
       status = "PRESENT";
     }
@@ -708,7 +776,6 @@ export async function getMonthlyReport(input: MonthlyReportInput): Promise<Month
 
   const start = new Date(Date.UTC(year, month - 1, 1));
   const end = new Date(Date.UTC(year, month, 1));
-  const today = startOfUtcDay(input.now ?? new Date());
   const tolerance = lateToleranceMinutes();
   const breakMins = breakMinutes();
 
@@ -745,6 +812,9 @@ export async function getMonthlyReport(input: MonthlyReportInput): Promise<Month
       loadMonthlyOverrides(db, start, end),
     ]);
 
+    const today = dayKeyToDate(
+      zonedDateKey(input.now ?? new Date(), office?.timezone ?? "UTC"),
+    );
     const holidayDates = new Set(holidays.map((holiday) => formatDay(holiday.date)));
     const byMemberDay = indexLogs(logs);
     const workPatternIndex = createWorkPatternRuleIndex(patternAssignments);
@@ -927,7 +997,6 @@ export async function streamMonthlyCsv(input: CsvExportInput): Promise<CsvStream
   const range = dayRange(input.from, input.to);
   const start = new Date(Date.UTC(year, month - 1, 1));
   const end = new Date(Date.UTC(year, month, 1));
-  const today = startOfUtcDay(input.now ?? new Date());
   const tolerance = lateToleranceMinutes();
   const rangeStart =
     range.fromDate && range.fromDate.getTime() > start.getTime() ? range.fromDate : start;
@@ -954,6 +1023,9 @@ export async function streamMonthlyCsv(input: CsvExportInput): Promise<CsvStream
         }),
         loadMonthlyOverrides(db, start, end),
       ]),
+  );
+  const today = dayKeyToDate(
+    zonedDateKey(input.now ?? new Date(), office?.timezone ?? "UTC"),
   );
   const build: MonthlyBuild = {
     dates,

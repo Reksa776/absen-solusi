@@ -170,8 +170,13 @@ export async function reviewOutOfTownAttendance(input: {
         approvalStatus = "REJECTED";
       }
 
-      const updated = await tx.attendanceLog.update({
-        where: { tenantId_id: { tenantId: input.ctx.tenantId, id: log.id } },
+      const updatedRows = await tx.attendanceLog.updateMany({
+        where: {
+          id: log.id,
+          tenantId: input.ctx.tenantId,
+          approvalStatus: "PENDING",
+          currentApprovalLevel: log.currentApprovalLevel,
+        },
         data: {
           approvalStatus,
           currentApprovalLevel: nextLevel,
@@ -179,6 +184,12 @@ export async function reviewOutOfTownAttendance(input: {
           reviewedAt: approvalStatus === "PENDING" ? log.reviewedAt : now,
           rejectionReason: action === "REJECT" ? reason : null,
         },
+      });
+      if (updatedRows.count !== 1) {
+        throw new HttpError(409, "ALREADY_REVIEWED", "Presensi sudah direview");
+      }
+      const updated = await tx.attendanceLog.findFirstOrThrow({
+        where: { id: log.id },
         include: REVIEW_INCLUDE,
       });
 

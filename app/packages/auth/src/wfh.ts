@@ -11,7 +11,8 @@ import {
 import { HttpError } from "./http.js";
 import { createInAppNotification } from "./inbox.js";
 import { sendPushNotificationToMember } from "./push-notifications.js";
-import { parseReportDay, startOfUtcDay } from "./reports.js";
+import { parseReportDay } from "./reports.js";
+import { dayKeyToDate, zonedDateKey } from "./zoned-day.js";
 import {
   storeWorkPlanAttachment,
   type WorkPlanAttachmentInput,
@@ -130,9 +131,7 @@ export async function submitWfh(input: {
     typeof input.body.date === "string" ? input.body.date : "",
     "date",
   );
-  if (date.getTime() < startOfUtcDay(input.now ?? new Date()).getTime()) {
-    throw new HttpError(400, "INVALID_DATE", "Tanggal WFH tidak boleh di masa lalu");
-  }
+  const now = input.now ?? new Date();
   const reason =
     typeof input.body.reason === "string" ? input.body.reason.trim() : "";
   if (reason.length < WFH_REASON_MIN_LENGTH || reason.length > WFH_REASON_MAX_LENGTH) {
@@ -170,6 +169,15 @@ export async function submitWfh(input: {
 
   const created = await withTenant(input.ctx, (db) =>
     db.$transaction(async (tx) => {
+      const office = await tx.officeLocation.findFirst({
+        where: { isActive: true },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        select: { timezone: true },
+      });
+      const today = dayKeyToDate(zonedDateKey(now, office?.timezone ?? "UTC"));
+      if (date.getTime() < today.getTime()) {
+        throw new HttpError(400, "INVALID_DATE", "Tanggal WFH tidak boleh di masa lalu");
+      }
       const duplicate = await tx.wfhRequest.findFirst({
         where: {
           memberId: input.ctx.memberId,
@@ -315,14 +323,20 @@ export async function reviewWfh(input: {
       if (existing.status !== "PENDING") {
         throw new HttpError(409, "ALREADY_REVIEWED", "Pengajuan sudah direview");
       }
-      const row = await tx.wfhRequest.update({
-        where: { tenantId_id: { tenantId: input.ctx.tenantId, id: existing.id } },
+      const updatedRows = await tx.wfhRequest.updateMany({
+        where: { id: existing.id, tenantId: input.ctx.tenantId, status: "PENDING" },
         data: {
           status: action === "APPROVE" ? "APPROVED" : "REJECTED",
           reviewedByMemberId: input.ctx.memberId,
           reviewedAt: input.now ?? new Date(),
           rejectionReason: action === "REJECT" ? rejectionReason : null,
         },
+      });
+      if (updatedRows.count !== 1) {
+        throw new HttpError(409, "ALREADY_REVIEWED", "Pengajuan sudah direview");
+      }
+      const row = await tx.wfhRequest.findFirstOrThrow({
+        where: { id: existing.id },
         include: WFH_INCLUDE,
       });
       const dateLabel = existing.date.toISOString().slice(0, 10);

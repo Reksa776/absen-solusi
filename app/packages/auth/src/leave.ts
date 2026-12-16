@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
 
-import { isUuid, withTenant, writeAudit, type TenantContext } from "@absensi/database";
+import {
+  isUuid,
+  withTenant,
+  writeAudit,
+  type Prisma,
+  type TenantContext,
+} from "@absensi/database";
 
 import { assertApprovalActor, resolveApprovalStep } from "./approvals.js";
 import { HttpError } from "./http.js";
@@ -317,6 +323,88 @@ export async function updateLeavePolicy(input: {
     annualQuotaDays: row.annualQuotaDays,
     updatedAt: row.updatedAt.toISOString(),
   };
+}
+
+/**
+ * Tambah usedDays secara atomik dengan syarat sisa kuota cukup. Gagal bila
+ * saldo sudah berubah/dihabiskan oleh transaksi lain.
+ */
+async function consumeAnnualLeaveBalance(
+  tx: Prisma.TransactionClient,
+  ctx: TenantContext,
+  memberId: string,
+  year: number,
+  workingDays: number,
+): Promise<void> {
+  const policy = await tx.leavePolicy.findFirst();
+  const quota = policy?.annualQuotaDays ?? DEFAULT_ANNUAL_QUOTA_DAYS;
+  const balance = await tx.memberLeaveBalance.findFirst({
+    where: { memberId, year },
+    select: { id: true, entitledDays: true },
+  });
+  if (balance) {
+    const updated = await tx.memberLeaveBalance.updateMany({
+      where: {
+        id: balance.id,
+        tenantId: ctx.tenantId,
+        usedDays: { lte: balance.entitledDays - workingDays },
+      },
+      data: { usedDays: { increment: workingDays } },
+    });
+    if (updated.count !== 1) {
+      throw new HttpError(
+        409,
+        "INSUFFICIENT_LEAVE_BALANCE",
+        "Sisa kuota cuti tahunan tidak mencukupi",
+      );
+    }
+    return;
+  }
+  if (workingDays > quota) {
+    throw new HttpError(409, "INSUFFICIENT_LEAVE_BALANCE", "Sisa kuota cuti tahunan tidak mencukupi");
+  }
+  try {
+    await tx.memberLeaveBalance.create({
+      data: {
+        id: randomUUID(),
+        tenantId: ctx.tenantId,
+        memberId,
+        year,
+        entitledDays: quota,
+        usedDays: workingDays,
+      },
+    });
+  } catch (error) {
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      (error as { code?: unknown }).code === "P2002"
+    ) {
+      const raced = await tx.memberLeaveBalance.findFirst({
+        where: { memberId, year },
+        select: { id: true, entitledDays: true },
+      });
+      if (!raced) throw error;
+      const updated = await tx.memberLeaveBalance.updateMany({
+        where: {
+          id: raced.id,
+          tenantId: ctx.tenantId,
+          usedDays: { lte: raced.entitledDays - workingDays },
+        },
+        data: { usedDays: { increment: workingDays } },
+      });
+      if (updated.count !== 1) {
+        throw new HttpError(
+          409,
+          "INSUFFICIENT_LEAVE_BALANCE",
+          "Sisa kuota cuti tahunan tidak mencukupi",
+        );
+      }
+      return;
+    }
+    throw error;
+  }
 }
 
 export async function initializeLeaveBalances(input: {
@@ -681,25 +769,7 @@ export async function createLeaveRequestByAdmin(input: {
         include: INCLUDE,
       });
       if (status === "APPROVED" && leaveType === "CUTI_TAHUNAN") {
-        const policy = await tx.leavePolicy.findFirst();
-        const entitled = balance?.entitledDays ?? policy?.annualQuotaDays ?? DEFAULT_ANNUAL_QUOTA_DAYS;
-        if (balance) {
-          await tx.memberLeaveBalance.update({
-            where: { tenantId_id: { tenantId: input.ctx.tenantId, id: balance.id } },
-            data: { usedDays: balance.usedDays + workingDays },
-          });
-        } else {
-          await tx.memberLeaveBalance.create({
-            data: {
-              id: randomUUID(),
-              tenantId: input.ctx.tenantId,
-              memberId,
-              year,
-              entitledDays: entitled,
-              usedDays: workingDays,
-            },
-          });
-        }
+        await consumeAnnualLeaveBalance(tx, input.ctx, memberId, year, workingDays);
       }
       if (status === "APPROVED") {
         await createInAppNotification(tx, {
@@ -846,48 +916,13 @@ export async function reviewLeaveRequest(input: {
         status = "REJECTED";
       }
 
-      if (
-        status === "APPROVED" &&
-        existing.leaveType === "CUTI_TAHUNAN"
-      ) {
-        const year = existing.startDate.getUTCFullYear();
-        const policy = await tx.leavePolicy.findFirst();
-        const quota = policy?.annualQuotaDays ?? DEFAULT_ANNUAL_QUOTA_DAYS;
-        const balance = await tx.memberLeaveBalance.findFirst({
-          where: { memberId: existing.memberId, year },
-        });
-        const entitled = balance?.entitledDays ?? quota;
-        const used = balance?.usedDays ?? 0;
-        if (used + existing.workingDays > entitled) {
-          throw new HttpError(
-            409,
-            "INSUFFICIENT_LEAVE_BALANCE",
-            "Sisa kuota cuti tahunan tidak mencukupi",
-          );
-        }
-        if (balance) {
-          await tx.memberLeaveBalance.update({
-            where: {
-              tenantId_id: { tenantId: input.ctx.tenantId, id: balance.id },
-            },
-            data: { usedDays: used + existing.workingDays },
-          });
-        } else {
-          await tx.memberLeaveBalance.create({
-            data: {
-              id: randomUUID(),
-              tenantId: input.ctx.tenantId,
-              memberId: existing.memberId,
-              year,
-              entitledDays: entitled,
-              usedDays: existing.workingDays,
-            },
-          });
-        }
-      }
-
-      const row = await tx.leaveRequest.update({
-        where: { tenantId_id: { tenantId: input.ctx.tenantId, id: existing.id } },
+      const updatedRows = await tx.leaveRequest.updateMany({
+        where: {
+          id: existing.id,
+          tenantId: input.ctx.tenantId,
+          status: "PENDING",
+          currentApprovalLevel: existing.currentApprovalLevel,
+        },
         data: {
           status,
           currentApprovalLevel: nextLevel,
@@ -895,6 +930,21 @@ export async function reviewLeaveRequest(input: {
           reviewedAt: now,
           rejectionReason: action === "REJECT" ? rejectionReason : null,
         },
+      });
+      if (updatedRows.count !== 1) {
+        throw new HttpError(409, "ALREADY_REVIEWED", "Pengajuan cuti sudah direview");
+      }
+      if (status === "APPROVED" && existing.leaveType === "CUTI_TAHUNAN") {
+        await consumeAnnualLeaveBalance(
+          tx,
+          input.ctx,
+          existing.memberId,
+          existing.startDate.getUTCFullYear(),
+          existing.workingDays,
+        );
+      }
+      const row = await tx.leaveRequest.findFirstOrThrow({
+        where: { id: existing.id },
         include: INCLUDE,
       });
       const leaveStart = existing.startDate.toISOString().slice(0, 10);

@@ -15,6 +15,12 @@ import { HttpError } from "./http.js";
 import { createInAppNotification } from "./inbox.js";
 import { sendPushNotificationToMember } from "./push-notifications.js";
 import { assertWorkspaceReadClaim } from "./workspaces.js";
+import {
+  dayKeyDiff,
+  dayKeyToDate,
+  zonedDateKey,
+  zonedStartOfDayUtc,
+} from "./zoned-day.js";
 
 export const REVISION_WINDOW_DAYS_DEFAULT = 7;
 export const REVISION_MONTHLY_LIMIT_DEFAULT = 1;
@@ -52,24 +58,48 @@ export function revisionMonthlyLimit(): number {
   return positiveEnvInt("REVISION_MONTHLY_LIMIT", REVISION_MONTHLY_LIMIT_DEFAULT);
 }
 
-function startOfUtcDay(value: Date): Date {
-  return new Date(Date.UTC(value.getUTCFullYear(), value.getUTCMonth(), value.getUTCDate()));
-}
-
-function startOfUtcMonth(value: Date): Date {
-  return new Date(Date.UTC(value.getUTCFullYear(), value.getUTCMonth(), 1));
-}
-
-function endOfUtcMonth(value: Date): Date {
-  return new Date(Date.UTC(value.getUTCFullYear(), value.getUTCMonth() + 1, 1));
-}
-
 function parseRequestedTimestamp(value: string | Date): Date {
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) {
     throw new HttpError(400, "INVALID_TIMESTAMP", "Timestamp revisi tidak valid");
   }
   return date;
+}
+
+async function memberTimezone(
+  db: Pick<
+    Prisma.TransactionClient,
+    "officeLocation" | "workPatternAssignment" | "workspaceMember"
+  >,
+  memberId: string,
+): Promise<string> {
+  const [assignment, member] = await Promise.all([
+    db.workPatternAssignment.findFirst({
+      where: { memberId },
+      include: { workPattern: { select: { timezone: true } } },
+    }),
+    db.workspaceMember.findFirst({
+      where: { id: memberId },
+      select: { officeLocationId: true },
+    }),
+  ]);
+  let officeTimezone: string | null = null;
+  if (member?.officeLocationId) {
+    const office = await db.officeLocation.findFirst({
+      where: { id: member.officeLocationId, isActive: true },
+      select: { timezone: true },
+    });
+    officeTimezone = office?.timezone ?? null;
+  }
+  if (!officeTimezone) {
+    const office = await db.officeLocation.findFirst({
+      where: { isActive: true },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      select: { timezone: true },
+    });
+    officeTimezone = office?.timezone ?? null;
+  }
+  return assignment?.workPattern.timezone ?? officeTimezone ?? "UTC";
 }
 
 function normalizeReason(value: string): string {
@@ -284,6 +314,40 @@ export async function submitCorrection(
   let committed = false;
   try {
     const result = await withTenant(input.ctx, async (db) => {
+      const timezone = await memberTimezone(db, input.ctx.memberId);
+      const requestedDayKey = zonedDateKey(requestedTimestamp, timezone);
+      const todayKey = zonedDateKey(now, timezone);
+      const windowDays = revisionWindowDays();
+      if (dayKeyDiff(todayKey, requestedDayKey) > windowDays) {
+        throw new HttpError(
+          400,
+          "WINDOW_EXCEEDED",
+          `Revisi hanya dapat diajukan maksimal ${windowDays} hari ke belakang`,
+        );
+      }
+      const monthLimit = revisionMonthlyLimit();
+      const [yearPart, monthPart] = todayKey.slice(0, 7).split("-").map(Number);
+      const year = yearPart ?? 1970;
+      const month = monthPart ?? 1;
+      const monthStart = zonedStartOfDayUtc(`${year}-${String(month).padStart(2, "0")}-01`, timezone);
+      const nextMonthKey =
+        month === 12
+          ? `${year + 1}-01-01`
+          : `${year}-${String(month + 1).padStart(2, "0")}-01`;
+      const monthEnd = zonedStartOfDayUtc(nextMonthKey, timezone);
+      const submittedThisMonth = await db.correctionRequest.count({
+        where: {
+          memberId: input.ctx.memberId,
+          createdAt: { gte: monthStart, lt: monthEnd },
+        },
+      });
+      if (submittedThisMonth >= monthLimit) {
+        throw new HttpError(
+          400,
+          "REVISION_LIMIT_EXCEEDED",
+          "Batas pengajuan revisi bulan ini sudah tercapai",
+        );
+      }
       let originalTimestamp: Date | null = null;
       if (!input.attendanceLogId) {
         // Revisi yang menyasar absensi yang sudah ada wajib menunjuk log tersebut,
@@ -291,7 +355,7 @@ export async function submitCorrection(
         const existing = await db.attendanceLog.findFirst({
           where: {
             memberId: input.ctx.memberId,
-            workDate: startOfUtcDay(requestedTimestamp),
+            workDate: dayKeyToDate(requestedDayKey),
             type: requestType,
           },
           select: { id: true },
@@ -505,6 +569,7 @@ async function createCorrectionAttendanceLog(
     memberId: string;
     requestType: CorrectionType;
     requestedTimestamp: Date;
+    workDate: Date;
   },
 ): Promise<string> {
   const office = await tx.officeLocation.findFirst({
@@ -518,7 +583,7 @@ async function createCorrectionAttendanceLog(
         id,
         tenantId: input.ctx.tenantId,
         memberId: input.memberId,
-        workDate: startOfUtcDay(input.requestedTimestamp),
+        workDate: input.workDate,
         type: input.requestType,
         timestampServer: input.requestedTimestamp,
         latitude: office?.latitude ?? 0,
@@ -602,6 +667,10 @@ export async function reviewCorrection(input: ReviewCorrectionInput): Promise<Co
       if (correction.status !== "PENDING") {
         throw new HttpError(409, "ALREADY_REVIEWED", "Revisi sudah diproses");
       }
+      const timezone = await memberTimezone(tx, correction.memberId);
+      const requestedWorkDate = dayKeyToDate(
+        zonedDateKey(correction.requestedTimestamp, timezone),
+      );
 
       const requestType = correction.requestType as CorrectionType;
       const reviewedAt = now;
@@ -640,7 +709,7 @@ export async function reviewCorrection(input: ReviewCorrectionInput): Promise<Co
                 },
                 data: {
                   timestampServer: correction.requestedTimestamp,
-                  workDate: startOfUtcDay(correction.requestedTimestamp),
+                  workDate: requestedWorkDate,
                 },
               });
             } catch (error) {
@@ -666,12 +735,18 @@ export async function reviewCorrection(input: ReviewCorrectionInput): Promise<Co
             memberId: correction.memberId,
             requestType,
             requestedTimestamp: correction.requestedTimestamp,
+            workDate: requestedWorkDate,
           });
         }
       }
 
       const updated = await tx.correctionRequest.updateMany({
-        where: { id: correction.id, tenantId: input.ctx.tenantId, status: "PENDING" },
+        where: {
+          id: correction.id,
+          tenantId: input.ctx.tenantId,
+          status: "PENDING",
+          currentApprovalLevel: correction.currentApprovalLevel,
+        },
         data:
           input.action === "approve"
             ? {

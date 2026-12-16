@@ -237,7 +237,16 @@ String messageForApiError(ApiException error) {
     case 'MOCK_LOCATION_DETECTED':
       return 'Mock location terdeteksi. Matikan aplikasi lokasi palsu.';
     case 'ALREADY_CHECKED_IN':
-      return 'Anda sudah check-in hari ini.';
+      return 'Masih ada sesi check-in yang belum check-out.';
+    case 'DEVICE_REQUIRED':
+      return 'Identitas perangkat tidak terbaca. Login ulang dari aplikasi.';
+    case 'IDEMPOTENCY_KEY_REQUIRED':
+    case 'INVALID_IDEMPOTENCY_KEY':
+      return 'Permintaan absensi tidak valid. Coba lagi.';
+    case 'IDEMPOTENCY_CONFLICT':
+      return 'Permintaan absensi bentrok. Muat ulang status absensi.';
+    case 'INVALID_PHOTO':
+      return 'Foto tidak valid. Ambil ulang foto selfie.';
     case 'ALREADY_CHECKED_OUT':
       return 'Anda sudah check-out hari ini.';
     case 'NOT_CHECKED_IN':

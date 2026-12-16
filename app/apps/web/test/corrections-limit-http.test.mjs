@@ -91,6 +91,7 @@ before(async () => {
       NODE_ENV: "production",
       S1_RATE_LIMITER: "memory",
       REVISION_MONTHLY_LIMIT: "1",
+      REVISION_WINDOW_DAYS: "3650",
     },
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
@@ -119,7 +120,7 @@ after(async () => {
   if (db) await db.$disconnect();
 });
 
-test("C-LIM-1: log yang sudah ada wajib attendanceLogId, tanpa batas kuota bulanan", async () => {
+test("C-LIM-1: log yang sudah ada wajib attendanceLogId dan kuota bulanan ditegakkan", async () => {
   const missingLog = await submit(validBody());
   assert.equal(missingLog.response.status, 400);
   assert.equal(missingLog.body.error.code, "ATTENDANCE_LOG_REQUIRED");
@@ -138,5 +139,10 @@ test("C-LIM-1: log yang sudah ada wajib attendanceLogId, tanpa batas kuota bulan
       reason: "Pengajuan revisi kedua pada bulan yang sama",
     }),
   );
-  assert.equal(second.response.status, 201);
+  assert.equal(second.response.status, 400);
+  assert.equal(second.body.error.code, "REVISION_LIMIT_EXCEEDED");
+  assert.equal(
+    await db.correctionRequest.count({ where: { memberId: employee.memberId } }),
+    1,
+  );
 });

@@ -8,8 +8,9 @@ import {
   timeToMinutes,
   workPatternRuleFor,
 } from "./work-pattern-schedule.js";
-import { parseReportDay, startOfUtcDay } from "./reports.js";
+import { parseReportDay } from "./reports.js";
 import { assertWorkspaceReadClaim } from "./workspaces.js";
+import { dayKeyToDate, zonedDateKey } from "./zoned-day.js";
 
 const DAY_MS = 86_400_000;
 
@@ -128,7 +129,6 @@ export async function getAttendancePeriodSummary(
     throw new HttpError(400, "INVALID_MEMBER", "Parameter memberId tidak valid");
   }
   const endExclusive = addDays(end, 1);
-  const today = startOfUtcDay(input.now ?? new Date());
 
   return withTenant(input.ctx, async (db) => {
     const [
@@ -209,6 +209,9 @@ export async function getAttendancePeriodSummary(
         }),
       ]);
 
+    const today = dayKeyToDate(
+      zonedDateKey(input.now ?? new Date(), office?.timezone ?? "UTC"),
+    );
     const holidayDates = new Set(holidays.map((row) => dayKey(row.date)));
     const patternIndex = createWorkPatternRuleIndex(patternAssignments);
 
@@ -224,7 +227,8 @@ export async function getAttendancePeriodSummary(
         entry.workMode = log.workMode;
         entry.approved = log.approvalStatus === "APPROVED";
       }
-      if (log.type === "CHECK_OUT" && !entry.checkOut) {
+      if (log.type === "CHECK_OUT") {
+        // Sesi terakhir yang menutup hari; sesi sebelumnya tetap dihitung hadir.
         entry.checkOut = log.timestampServer;
       }
       byMemberDay.set(key, entry);

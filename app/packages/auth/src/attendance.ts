@@ -15,6 +15,11 @@ import {
   zonedMinutesOfDay,
 } from "./work-pattern-schedule.js";
 import {
+  addDaysToDayKey,
+  dayKeyToDate,
+  zonedDateKey,
+} from "./zoned-day.js";
+import {
   parseWorkPlanItemTitles,
   upsertWorkPlanRecord,
   type RemoteWorkMode,
@@ -100,6 +105,39 @@ function assertCoordinate(value: number, label: string, min: number, max: number
   }
 }
 
+function detectPhotoContentType(bytes: Uint8Array): string | null {
+  if (bytes.byteLength >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (
+    bytes.byteLength >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return "image/png";
+  }
+  if (
+    bytes.byteLength >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+  return null;
+}
+
 async function storePhoto(
   input: AttendancePhoto,
   attendanceId: string,
@@ -107,7 +145,8 @@ async function storePhoto(
   if (input.bytes.byteLength === 0 || input.bytes.byteLength > MAX_PHOTO_BYTES) {
     throw new HttpError(400, "INVALID_PHOTO", "Foto wajib dan maksimal 5 MB");
   }
-  if (!/^image\/(jpeg|png|webp)$/.test(input.contentType)) {
+  // Tipe konten dari klien dapat dipalsukan; validasi dari magic bytes.
+  if (!detectPhotoContentType(input.bytes)) {
     throw new HttpError(400, "INVALID_PHOTO", "Foto harus JPEG, PNG, atau WebP");
   }
   const dir = process.env.ATTENDANCE_PHOTO_DIR ?? join(process.cwd(), "storage", "attendance");
@@ -168,6 +207,12 @@ export async function recordAttendance(input: RecordAttendanceInput): Promise<At
   let committed = false;
   try {
     return await withTenant(input.ctx, async (db) => {
+      // Kunci baris member agar check-in/check-out berurutan per karyawan
+      // dan dua permintaan bersamaan tidak bisa sama-sama lolos.
+      await db.workspaceMember.updateMany({
+        where: { id: input.ctx.memberId },
+        data: { updatedAt: new Date() },
+      });
       if (input.idempotencyKey) {
         const replay = await db.attendanceLog.findFirst({
           where: { memberId: input.ctx.memberId, idempotencyKey: input.idempotencyKey },
@@ -207,14 +252,20 @@ export async function recordAttendance(input: RecordAttendanceInput): Promise<At
       });
       const attendanceSetting = await db.attendanceSetting.findFirst();
       const radiusPolicy = attendanceSetting?.gpsRadiusPolicy ?? "STRICT";
-      const timezone = offices[0]?.timezone ?? "UTC";
-      const localMinutes = zonedMinutesOfDay(now, timezone);
-      const today = utcDay(now);
-      const yesterday = new Date(today.getTime() - 86_400_000);
       const patternAssignment = await db.workPatternAssignment.findFirst({
         where: { memberId: input.ctx.memberId },
         include: { workPattern: { include: { days: true } } },
       });
+      const assignedOffice = member?.officeLocationId
+        ? offices.find((row) => row.id === member.officeLocationId)
+        : undefined;
+      const officeTimezone = assignedOffice?.timezone ?? offices[0]?.timezone ?? "UTC";
+      // Pola Kerja karyawan adalah sumber utama timezone; fallback ke kantor.
+      const timezone = patternAssignment?.workPattern.timezone ?? officeTimezone;
+      const localMinutes = zonedMinutesOfDay(now, timezone);
+      const todayKey = zonedDateKey(now, timezone);
+      const today = dayKeyToDate(todayKey);
+      const yesterday = dayKeyToDate(addDaysToDayKey(todayKey, -1));
       const patternIndex = createWorkPatternRuleIndex(
         patternAssignment
           ? [
@@ -435,16 +486,21 @@ export async function recordAttendance(input: RecordAttendanceInput): Promise<At
         }
       }
 
-      if (input.type === "CHECK_OUT") {
-        // Check-out selalu menutup sesi terakhir. Check-in baru setelah
-        // check-out diperbolehkan dan menjadi sesi berikutnya pada hari sama.
-        const latest = await db.attendanceLog.findFirst({
-          where: { memberId: input.ctx.memberId, workDate },
-          orderBy: [{ timestampServer: "desc" }, { createdAt: "desc" }],
-        });
-        if (!latest || latest.type !== "CHECK_IN") {
-          throw new HttpError(409, "NOT_CHECKED_IN", "Belum check-in untuk sesi ini");
-        }
+      // Satu sesi pada satu workDate: check-in ditolak bila sesi terakhir
+      // masih terbuka, check-out hanya boleh menutup sesi CHECK_IN terakhir.
+      const latest = await db.attendanceLog.findFirst({
+        where: { memberId: input.ctx.memberId, workDate },
+        orderBy: [{ timestampServer: "desc" }, { createdAt: "desc" }],
+      });
+      if (input.type === "CHECK_IN" && latest?.type === "CHECK_IN") {
+        throw new HttpError(
+          409,
+          "ALREADY_CHECKED_IN",
+          "Masih ada sesi check-in yang belum check-out",
+        );
+      }
+      if (input.type === "CHECK_OUT" && (!latest || latest.type !== "CHECK_IN")) {
+        throw new HttpError(409, "NOT_CHECKED_IN", "Belum check-in untuk sesi ini");
       }
 
       try {
@@ -524,7 +580,7 @@ export async function recordAttendance(input: RecordAttendanceInput): Promise<At
               late_minutes: scheduleEvaluation.lateMinutes,
               early_leave_minutes: scheduleEvaluation.earlyLeaveMinutes,
               suspicious_reasons: suspiciousReasons,
-              offline_synced: Boolean(input.idempotencyKey),
+              offline_synced: input.deviceInfo?.trim() === "offline-queue",
             },
             ip: input.ip ?? null,
             userAgent: input.userAgent ?? null,
@@ -559,14 +615,30 @@ export async function recordAttendance(input: RecordAttendanceInput): Promise<At
           isWorkday: scheduleRule ? scheduleRule.isWorkday : null,
         };
       } catch (error) {
-        if (typeof error === "object" && error !== null && "code" in error) {
-          if ((error as { code?: unknown }).code === "P2002") {
+        if (
+          typeof error === "object" &&
+          error !== null &&
+          "code" in error &&
+          (error as { code?: unknown }).code === "P2002"
+        ) {
+          const meta = (error as { meta?: { target?: unknown } }).meta;
+          const target = Array.isArray(meta?.target)
+            ? meta.target.map(String).join(",")
+            : typeof meta?.target === "string"
+              ? meta.target
+              : "";
+          if (target.toLowerCase().includes("idempotency")) {
             throw new HttpError(
               409,
-              input.type === "CHECK_IN" ? "ALREADY_CHECKED_IN" : "ALREADY_CHECKED_OUT",
-              "Absensi hari ini sudah tercatat",
+              "IDEMPOTENCY_CONFLICT",
+              "Idempotency-Key sudah dipakai untuk permintaan lain",
             );
           }
+          throw new HttpError(
+            409,
+            input.type === "CHECK_IN" ? "ALREADY_CHECKED_IN" : "ALREADY_CHECKED_OUT",
+            "Absensi hari ini sudah tercatat",
+          );
         }
         throw error;
       }
@@ -577,10 +649,6 @@ export async function recordAttendance(input: RecordAttendanceInput): Promise<At
       await unlink(stored.path).catch(() => undefined);
     }
   }
-}
-
-function utcDay(value: Date): Date {
-  return new Date(Date.UTC(value.getUTCFullYear(), value.getUTCMonth(), value.getUTCDate()));
 }
 
 export async function listActiveOffices(ctx: TenantContext) {

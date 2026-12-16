@@ -352,7 +352,9 @@ async function calculate(
           60) *
           overtimeRate,
       );
-      const scheduledDays = member.presentDays + member.absentDays;
+      // Cuti/izin yang disetujui bukan alpha, tetapi tetap hari terjadwal.
+      const scheduledDays =
+        member.presentDays + member.absentDays + member.leaveDays + member.permitDays;
       const proratedAttendance =
         scheduledDays === 0 ? 0 : Math.round((attendanceAllowance * member.presentDays) / scheduledDays);
       const lateDeduction = money(

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { randomInt } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -77,7 +77,14 @@ async function checkIn(token, office) {
   form.set("photo", new Blob([JPEG], { type: "image/jpeg" }), "selfie.jpg");
   const response = await fetch(`${baseUrl}/api/attendance/check-in`, {
     method: "POST",
-    headers: { authorization: `Bearer ${token}`, connection: "close" },
+    headers: {
+      authorization: `Bearer ${token}`,
+      connection: "close",
+      "x-device-id": "office-http-device",
+      "x-device-name": "Office HTTP Device",
+      "x-device-platform": "ANDROID",
+      "idempotency-key": `office-${randomUUID()}`,
+    },
     body: form,
   });
   return { response, body: await response.json() };

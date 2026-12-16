@@ -160,7 +160,8 @@ before(async () => {
       NODE_ENV: "production",
       S1_RATE_LIMITER: "memory",
       // Test fungsional memakai batas lebih longgar; default 1 diuji terpisah.
-      REVISION_MONTHLY_LIMIT: "3",
+      REVISION_MONTHLY_LIMIT: "5",
+      REVISION_WINDOW_DAYS: "365",
       ATTENDANCE_PROOF_DIR: proofDir,
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -243,12 +244,19 @@ test("C-HTTP-1: pengajuan valid + bukti → 201 PENDING, file + hash, audit aman
   assert.equal(auditWithout.metadata.hasProof, false);
 });
 
-test("C-HTTP-2: revisi tanggal lama diterima, masa depan dan alasan pendek ditolak", async () => {
+test("C-HTTP-2: revisi tanggal lama dalam window diterima; lewat window, masa depan, dan alasan pendek ditolak", async () => {
   const oldDate = await submitJson(
     employeeA.token,
     validBody({ requestedTimestamp: daysAgo(8).toISOString() }),
   );
   assert.equal(oldDate.response.status, 201);
+
+  const outsideWindow = await submitJson(
+    employeeA.token,
+    validBody({ requestedTimestamp: daysAgo(400).toISOString() }),
+  );
+  assert.equal(outsideWindow.response.status, 400);
+  assert.equal(outsideWindow.body.error.code, "WINDOW_EXCEEDED");
 
   const future = await submitJson(
     employeeA.token,
@@ -320,18 +328,24 @@ test("C-HTTP-3B: revisi parsial check-out mempertahankan jam check-in", async ()
   assert.equal(checkOut.timestampServer.toISOString(), "2026-11-15T11:00:00.000Z");
 });
 
-test("C-HTTP-4: pengajuan revisi berulang tidak memiliki kuota bulanan", async () => {
+test("C-HTTP-4: batas kuota bulanan revisi ditegakkan di server", async () => {
   const repeated = await seedMember(db, tenantA.tenantId, tenantA.roles.VIEWER);
-  for (let index = 0; index < 4; index += 1) {
+  for (let index = 0; index < 5; index += 1) {
     const result = await submitJson(
       repeated.token,
       validBody({ reason: `Pengajuan revisi wajar nomor ${index + 1}` }),
     );
-    assert.equal(result.response.status, 201);
+    assert.equal(result.response.status, 201, JSON.stringify(result.body));
   }
+  const overLimit = await submitJson(
+    repeated.token,
+    validBody({ reason: "Pengajuan revisi keenam pada bulan yang sama" }),
+  );
+  assert.equal(overLimit.response.status, 400);
+  assert.equal(overLimit.body.error.code, "REVISION_LIMIT_EXCEEDED");
   assert.equal(
     await db.correctionRequest.count({ where: { memberId: repeated.memberId } }),
-    4,
+    5,
   );
 });
 

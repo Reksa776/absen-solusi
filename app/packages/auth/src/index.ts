@@ -819,6 +819,13 @@ export {
   type WorkPatternRuleSource,
 } from "./work-pattern-schedule.js";
 export {
+  addDaysToDayKey,
+  dayKeyDiff,
+  dayKeyToDate,
+  zonedDateKey,
+  zonedStartOfDayUtc,
+} from "./zoned-day.js";
+export {
   getAttendanceSetting,
   updateAttendanceSetting,
   GPS_RADIUS_POLICIES,

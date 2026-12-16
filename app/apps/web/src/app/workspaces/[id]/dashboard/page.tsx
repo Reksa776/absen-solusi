@@ -13,6 +13,10 @@ const STATUS_LABELS: Record<string, string> = {
   ON_SITE: "Masih di kantor",
   ABSENT: "Absen",
   HOLIDAY: "Hari libur",
+  LEAVE: "Cuti",
+  WFH: "WFH",
+  WFC: "WFC",
+  PERMIT: "Izin",
 };
 
 const STATUS_BADGES: Record<string, string> = {
@@ -21,6 +25,10 @@ const STATUS_BADGES: Record<string, string> = {
   LATE: "badge badge--yellow",
   ABSENT: "badge badge--red",
   HOLIDAY: "badge badge--neutral",
+  LEAVE: "badge badge--yellow",
+  WFH: "badge badge--green",
+  WFC: "badge badge--green",
+  PERMIT: "badge badge--yellow",
 };
 
 function time(value: string | null, timeZone: string): string {

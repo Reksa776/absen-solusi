@@ -1,7 +1,8 @@
 import { withTenant, writeAudit, type TenantContext } from "@absensi/database";
 
 import { HttpError } from "./http.js";
-import { parseReportDay, startOfUtcDay } from "./reports.js";
+import { parseReportDay } from "./reports.js";
+import { dayKeyToDate, zonedDateKey } from "./zoned-day.js";
 import {
   createWorkPatternRuleIndex,
   isScheduledWorkday,
@@ -28,6 +29,9 @@ export type PayrollMemberSummary = {
   workHours: number;
   overtimeMinutes: number;
   overtimeHours: number;
+  wfcDays: number;
+  leaveDays: number;
+  permitDays: number;
 };
 
 export type PayrollTotals = Omit<PayrollMemberSummary, "memberId" | "name">;
@@ -75,7 +79,16 @@ function emptyTotals(): PayrollTotals {
     workHours: 0,
     overtimeMinutes: 0,
     overtimeHours: 0,
+    wfcDays: 0,
+    leaveDays: 0,
+    permitDays: 0,
   };
+}
+
+function addDateKeys(target: Set<string>, start: Date, end: Date): void {
+  for (let cursor = start; cursor.getTime() <= end.getTime(); cursor = addDays(cursor, 1)) {
+    target.add(dayKey(cursor));
+  }
 }
 
 function assertRange(from: Date, to: Date): void {
@@ -101,10 +114,19 @@ export async function getPayrollSummary(
   const to = parseReportDay(input.to, "to");
   assertRange(from, to);
   const endExclusive = addDays(to, 1);
-  const today = startOfUtcDay(input.now ?? new Date());
 
   return withTenant(input.ctx, async (db) => {
-    const [members, logs, holidays, office, patternAssignments, overtimeRows] =
+    const [
+      members,
+      logs,
+      holidays,
+      office,
+      patternAssignments,
+      overtimeRows,
+      leaves,
+      remoteRequests,
+      permits,
+    ] =
       await Promise.all([
         db.workspaceMember.findMany({
           where: {
@@ -141,8 +163,37 @@ export async function getPayrollSummary(
           },
           select: { memberId: true, durationMinutes: true },
         }),
+        db.leaveRequest.findMany({
+          where: {
+            status: "APPROVED",
+            startDate: { lte: to },
+            endDate: { gte: from },
+            ...(input.memberId ? { memberId: input.memberId } : {}),
+          },
+          select: { memberId: true, startDate: true, endDate: true },
+        }),
+        db.wfhRequest.findMany({
+          where: {
+            status: "APPROVED",
+            date: { gte: from, lt: endExclusive },
+            ...(input.memberId ? { memberId: input.memberId } : {}),
+          },
+          select: { memberId: true, date: true, workMode: true },
+        }),
+        db.workPermit.findMany({
+          where: {
+            status: "APPROVED",
+            startDate: { lte: to },
+            endDate: { gte: from },
+            ...(input.memberId ? { memberId: input.memberId } : {}),
+          },
+          select: { memberId: true, startDate: true, endDate: true },
+        }),
       ]);
 
+    const today = dayKeyToDate(
+      zonedDateKey(input.now ?? new Date(), office?.timezone ?? "UTC"),
+    );
     const holidayDates = new Set(holidays.map((row) => dayKey(row.date)));
     const patternIndex = createWorkPatternRuleIndex(patternAssignments);
     const overtimeByMember = new Map<string, number>();
@@ -153,18 +204,53 @@ export async function getPayrollSummary(
       );
     }
 
+    const leaveByMember = new Map<string, Set<string>>();
+    for (const row of leaves) {
+      const keys = leaveByMember.get(row.memberId) ?? new Set<string>();
+      addDateKeys(keys, row.startDate, row.endDate);
+      leaveByMember.set(row.memberId, keys);
+    }
+    const permitByMember = new Map<string, Set<string>>();
+    for (const row of permits) {
+      const keys = permitByMember.get(row.memberId) ?? new Set<string>();
+      addDateKeys(keys, row.startDate, row.endDate);
+      permitByMember.set(row.memberId, keys);
+    }
+    const remoteByMember = new Map<string, Map<string, string>>();
+    for (const row of remoteRequests) {
+      const days = remoteByMember.get(row.memberId) ?? new Map<string, string>();
+      days.set(dayKey(row.date), row.workMode === "WFC" ? "WFC" : "WFH");
+      remoteByMember.set(row.memberId, days);
+    }
+
     const byMemberDay = new Map<
       string,
-      { checkIn?: Date; checkOut?: Date; workMode?: string }
+      {
+        checkIn?: Date;
+        checkOut?: Date;
+        workMode?: string;
+        openSince?: Date | undefined;
+        workMinutes?: number;
+      }
     >();
     for (const log of logs) {
       const key = `${log.memberId}:${dayKey(log.workDate)}`;
       const entry = byMemberDay.get(key) ?? {};
-      if (log.type === "CHECK_IN" && !entry.checkIn) {
-        entry.checkIn = log.timestampServer;
-        entry.workMode = log.workMode;
+      if (log.type === "CHECK_IN") {
+        if (!entry.checkIn) {
+          entry.checkIn = log.timestampServer;
+          entry.workMode = log.workMode;
+        }
+        entry.openSince = log.timestampServer;
       }
-      if (log.type === "CHECK_OUT" && !entry.checkOut) {
+      if (log.type === "CHECK_OUT") {
+        if (entry.openSince) {
+          const difference = log.timestampServer.getTime() - entry.openSince.getTime();
+          if (difference > 0) {
+            entry.workMinutes = (entry.workMinutes ?? 0) + difference / 60_000;
+          }
+          entry.openSince = undefined;
+        }
         entry.checkOut = log.timestampServer;
       }
       byMemberDay.set(key, entry);
@@ -181,6 +267,9 @@ export async function getPayrollSummary(
         name: member.user.name,
         ...emptyTotals(),
       };
+      const memberLeave = leaveByMember.get(member.id) ?? new Set<string>();
+      const memberPermit = permitByMember.get(member.id) ?? new Set<string>();
+      const memberRemote = remoteByMember.get(member.id) ?? new Map<string, string>();
       for (const date of dates) {
         if (date.getTime() > today.getTime()) continue;
         const entry = byMemberDay.get(`${member.id}:${dayKey(date)}`);
@@ -190,12 +279,10 @@ export async function getPayrollSummary(
         if (entry?.checkIn) {
           summary.presentDays += 1;
           if (entry.workMode === "WFH") summary.wfhDays += 1;
+          else if (entry.workMode === "WFC") summary.wfcDays += 1;
           else summary.officeDays += 1;
-          if (entry.checkOut && entry.checkOut.getTime() >= entry.checkIn.getTime()) {
-            summary.workMinutes += Math.round(
-              (entry.checkOut.getTime() - entry.checkIn.getTime()) / 60_000,
-            );
-          }
+          // Multi-sesi: jumlahkan seluruh pasangan check-in/check-out yang tertutup.
+          summary.workMinutes += Math.round(entry.workMinutes ?? 0);
           if (office || rule) {
             const timezone = rule?.timezone ?? office?.timezone ?? "UTC";
             const late = rule
@@ -217,8 +304,18 @@ export async function getPayrollSummary(
           summary.holidayDays += 1;
         } else if (!isScheduledWorkday(rule, weekday)) {
           summary.weekendDays += 1;
+        } else if (memberLeave.has(key)) {
+          summary.leaveDays += 1;
         } else {
-          summary.absentDays += 1;
+          const remoteMode = memberRemote.get(key);
+          if (remoteMode === "WFH") {
+            summary.presentDays += 1;
+            summary.wfhDays += 1;
+          } else if (remoteMode === "WFC") {
+            summary.presentDays += 1;
+            summary.wfcDays += 1;
+          } else if (memberPermit.has(key)) summary.permitDays += 1;
+          else summary.absentDays += 1;
         }
       }
       summary.workHours = roundHours(summary.workMinutes);
@@ -238,6 +335,9 @@ export async function getPayrollSummary(
       acc.lateMinutes += member.lateMinutes;
       acc.workMinutes += member.workMinutes;
       acc.overtimeMinutes += member.overtimeMinutes;
+      acc.wfcDays += member.wfcDays;
+      acc.leaveDays += member.leaveDays;
+      acc.permitDays += member.permitDays;
       return acc;
     }, emptyTotals());
     totals.workHours = roundHours(totals.workMinutes);
@@ -271,7 +371,7 @@ function csvValue(value: string | number): string {
 }
 
 export const PAYROLL_CSV_HEADER =
-  "member_name,present_days,office_days,wfh_days,holiday_days,weekend_days,absent_days,late_incidents,late_minutes,work_minutes,work_hours,overtime_minutes,overtime_hours";
+  "member_name,present_days,office_days,wfh_days,holiday_days,weekend_days,absent_days,late_incidents,late_minutes,work_minutes,work_hours,overtime_minutes,overtime_hours,wfc_days,leave_days,permit_days";
 
 export function payrollSummaryToCsv(summary: PayrollSummary): {
   csv: string;
@@ -294,6 +394,9 @@ export function payrollSummaryToCsv(summary: PayrollSummary): {
         member.workHours,
         member.overtimeMinutes,
         member.overtimeHours,
+        member.wfcDays,
+        member.leaveDays,
+        member.permitDays,
       ]
         .map(csvValue)
         .join(","),

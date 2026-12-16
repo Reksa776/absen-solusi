@@ -20,7 +20,18 @@ export async function POST(request: Request): Promise<Response> {
       (typeof form.get("idempotency_key") === "string"
         ? String(form.get("idempotency_key"))
         : null);
-    if (idempotencyKey !== null && !/^[A-Za-z0-9._:-]{8,128}$/.test(idempotencyKey)) {
+    if (!idempotencyKey) {
+      return jsonResponse(
+        {
+          error: {
+            code: "IDEMPOTENCY_KEY_REQUIRED",
+            message: "Header Idempotency-Key wajib dikirim",
+          },
+        },
+        400,
+      );
+    }
+    if (!/^[A-Za-z0-9._:-]{8,128}$/.test(idempotencyKey)) {
       return jsonResponse(
         { error: { code: "INVALID_IDEMPOTENCY_KEY", message: "Idempotency-Key tidak valid" } },
         400,

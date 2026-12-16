@@ -84,7 +84,14 @@ async function checkIn(token, latitude, longitude) {
   form.set("photo", new Blob([JPEG], { type: "image/jpeg" }), "selfie.jpg");
   const response = await fetch(`${baseUrl}/api/attendance/check-in`, {
     method: "POST",
-    headers: { authorization: `Bearer ${token}`, connection: "close" },
+    headers: {
+      authorization: `Bearer ${token}`,
+      connection: "close",
+      "x-device-id": "phase7-http-device",
+      "x-device-name": "Phase7 HTTP Device",
+      "x-device-platform": "ANDROID",
+      "idempotency-key": `phase7-${randomUUID()}`,
+    },
     body: form,
   });
   return { response, body: await response.json().catch(() => ({})) };

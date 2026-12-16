@@ -344,14 +344,24 @@ export async function reviewAttendanceRecord(input: {
   const now = input.now ?? new Date();
   const row = await withTenant(input.ctx, (db) =>
     db.$transaction(async (tx) => {
-      const saved = await tx.attendanceLog.update({
-        where: { tenantId_id: { tenantId: input.ctx.tenantId, id: existing.id } },
+      const updatedRows = await tx.attendanceLog.updateMany({
+        where: {
+          id: existing.id,
+          tenantId: input.ctx.tenantId,
+          approvalStatus: "PENDING",
+        },
         data: {
           approvalStatus: action === "APPROVE" ? "APPROVED" : "REJECTED",
           reviewedByMemberId: input.ctx.memberId,
           reviewedAt: now,
           rejectionReason: action === "REJECT" ? reason : null,
         },
+      });
+      if (updatedRows.count !== 1) {
+        throw new HttpError(409, "ALREADY_REVIEWED", "Presensi sudah direview");
+      }
+      const saved = await tx.attendanceLog.findFirstOrThrow({
+        where: { id: existing.id },
         include: RECORD_INCLUDE,
       });
       await createInAppNotification(tx, {
