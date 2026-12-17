@@ -98,8 +98,8 @@ export async function submitProfilePhoto(input: {
     throw new HttpError(400, "INVALID_PROFILE_PHOTO", "Foto harus JPEG, PNG, atau WebP");
   }
   const dir = profilePhotoDirectory();
-  await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, input.ctx.memberId), input.photo.bytes);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await writeFile(join(dir, input.ctx.memberId), input.photo.bytes, { mode: 0o600 });
   const photoUrl = `/api/workspaces/${input.ctx.tenantId}/members/${input.ctx.memberId}/photo`;
   await withTenant(input.ctx, (db) =>
     db.$transaction(async (tx) => {

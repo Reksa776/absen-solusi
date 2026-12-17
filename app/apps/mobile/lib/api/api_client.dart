@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 
 import '../core/app_config.dart';
+import '../core/connection_manager.dart';
 import '../models/attendance_log.dart';
 import '../models/broadcast.dart';
 import '../models/client_visit.dart';
@@ -45,16 +46,59 @@ class ApiClient {
     TokenStore? tokenStore,
     String? baseUrl,
     DeviceIdentityService? deviceIdentityService,
-  }) : _client = client ?? http.Client(),
-       _tokenStore = tokenStore ?? SecureTokenStore(),
+    ConnectionManager? connection,
+    ApiEndpointConfig? endpointConfig,
+  }) : _tokenStore = tokenStore ?? SecureTokenStore(),
        _deviceIdentityService =
-           deviceIdentityService ?? DeviceIdentityService(),
-       baseUrl = baseUrl ?? AppConfig.apiBaseUrl;
+           deviceIdentityService ?? DeviceIdentityService() {
+    final inner = client ?? http.Client();
+    if (connection != null) {
+      _connection = connection;
+      _client = RoutingHttpClient(inner: inner, connection: connection);
+      _fixedBaseUrl = null;
+    } else if (endpointConfig != null) {
+      final manager = ConnectionManager(
+        config: endpointConfig,
+        probeClient: inner,
+      );
+      _connection = manager;
+      _client = RoutingHttpClient(inner: inner, connection: manager);
+      _fixedBaseUrl = null;
+    } else if (baseUrl != null && baseUrl.trim().isNotEmpty) {
+      _connection = null;
+      _client = inner;
+      _fixedBaseUrl = baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    } else if (AppConfig.endpointConfig != null) {
+      final manager = ConnectionManager(
+        config: AppConfig.endpointConfig!,
+        probeClient: inner,
+      );
+      _connection = manager;
+      _client = RoutingHttpClient(inner: inner, connection: manager);
+      _fixedBaseUrl = null;
+    } else {
+      _connection = null;
+      _client = inner;
+      _fixedBaseUrl = '';
+    }
+  }
 
-  final http.Client _client;
-  final TokenStore _tokenStore;
-  final DeviceIdentityService _deviceIdentityService;
-  final String baseUrl;
+  late final http.Client _client;
+  late final TokenStore _tokenStore;
+  late final DeviceIdentityService _deviceIdentityService;
+  late final ConnectionManager? _connection;
+  late final String? _fixedBaseUrl;
+
+  ConnectionManager? get connection => _connection;
+
+  String get baseUrl {
+    final connection = _connection;
+    if (connection != null) return connection.activeBaseUrl;
+    return _fixedBaseUrl ?? '';
+  }
+
+  Future<DeviceIdentity> resolveDeviceIdentity() =>
+      _deviceIdentityService.resolve();
 
   Future<String?> readToken() => _tokenStore.read();
 
@@ -149,6 +193,8 @@ class ApiClient {
     String? outOfTownReason,
     String? locationNote,
     List<String> workPlanItems = const [],
+    DateTime? clientCapturedAt,
+    String? idempotencyKey,
   }) {
     return _record(
       'check-in',
@@ -162,6 +208,8 @@ class ApiClient {
       outOfTownReason: outOfTownReason,
       locationNote: locationNote,
       workPlanItems: workPlanItems,
+      clientCapturedAt: clientCapturedAt,
+      idempotencyKey: idempotencyKey,
     );
   }
 
@@ -175,6 +223,8 @@ class ApiClient {
     String workMode = 'OFFICE',
     String? outOfTownReason,
     String? locationNote,
+    DateTime? clientCapturedAt,
+    String? idempotencyKey,
   }) {
     return _record(
       'check-out',
@@ -187,6 +237,8 @@ class ApiClient {
       workMode: workMode,
       outOfTownReason: outOfTownReason,
       locationNote: locationNote,
+      clientCapturedAt: clientCapturedAt,
+      idempotencyKey: idempotencyKey,
     );
   }
 
@@ -202,6 +254,8 @@ class ApiClient {
     String? outOfTownReason,
     String? locationNote,
     List<String> workPlanItems = const [],
+    DateTime? clientCapturedAt,
+    String? idempotencyKey,
   }) async {
     final request = http.MultipartRequest(
       'POST',
@@ -209,12 +263,15 @@ class ApiClient {
     );
     request.headers.addAll(await _authHeaders());
     // Check-in/out mobile online selalu membawa Idempotency-Key unik.
-    request.headers['idempotency-key'] = createIdempotencyKey();
+    request.headers['idempotency-key'] =
+        idempotencyKey ?? createIdempotencyKey();
+    final capturedAt = (clientCapturedAt ?? DateTime.now()).toUtc();
     request.fields.addAll({
       'latitude': '$latitude',
       'longitude': '$longitude',
       'accuracy_meters': '$accuracyMeters',
       'is_mock_location': '$isMockLocation',
+      'client_captured_at': capturedAt.toIso8601String(),
       'device_info': deviceInfo,
       'work_mode': workMode,
       if (workMode == 'OUT_OF_TOWN' && outOfTownReason != null)
@@ -246,6 +303,8 @@ class ApiClient {
       Uri.parse('$baseUrl/api/attendance/$action'),
     );
     request.headers.addAll(await _authHeaders());
+    // Identitas perangkat yang tersimpan saat offline dikirim ulang apa adanya.
+    request.headers.addAll(entry.deviceHeaders);
     request.headers['idempotency-key'] = entry.idempotencyKey;
     request.fields.addAll({
       'latitude': '${entry.latitude}',
@@ -257,6 +316,10 @@ class ApiClient {
       'work_mode': entry.workMode,
       if (entry.workMode == 'OUT_OF_TOWN' && entry.outOfTownReason != null)
         'out_of_town_reason': entry.outOfTownReason!,
+      if (entry.locationNote != null && entry.locationNote!.trim().isNotEmpty)
+        'location_note': entry.locationNote!.trim(),
+      if (entry.workPlanItems.isNotEmpty)
+        'work_plan_items': jsonEncode(entry.workPlanItems),
     });
     request.files.add(
       await http.MultipartFile.fromPath(
@@ -1086,4 +1149,16 @@ class ApiClient {
     final day = value.day.toString().padLeft(2, '0');
     return '$year-$month-$day';
   }
+}
+
+/// Penolakan bisnis/validasi permanen: jangan di-loop otomatis.
+/// Kegagalan jaringan/timeout/5xx/429 dianggap sementara untuk retry.
+bool isPermanentSyncError(Object error) {
+  if (error is ApiException) {
+    return error.statusCode == 400 ||
+        error.statusCode == 403 ||
+        error.statusCode == 409 ||
+        error.statusCode == 422;
+  }
+  return false;
 }

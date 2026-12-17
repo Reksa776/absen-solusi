@@ -162,6 +162,49 @@ export function proofDirectory(env: NodeJS.ProcessEnv = process.env): string {
   return env.ATTENDANCE_PROOF_DIR ?? join(process.cwd(), "storage", "proofs");
 }
 
+function detectProofExtension(bytes: Uint8Array): string | null {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return ".jpg";
+  }
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return ".png";
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return ".webp";
+  }
+  if (
+    bytes.length >= 5 &&
+    bytes[0] === 0x25 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x44 &&
+    bytes[3] === 0x46 &&
+    bytes[4] === 0x2d
+  ) {
+    return ".pdf";
+  }
+  return null;
+}
+
 async function storeProof(proof: CorrectionProof): Promise<{ url: string; hash: string; path: string }> {
   if (proof.bytes.byteLength === 0 || proof.bytes.byteLength > MAX_PROOF_BYTES) {
     throw new HttpError(400, "INVALID_PROOF", "Bukti wajib dan maksimal 5 MB");
@@ -173,15 +216,18 @@ async function storeProof(proof: CorrectionProof): Promise<{ url: string; hash: 
     "application/pdf": ".pdf",
   };
   const contentType = proof.contentType.split(";")[0]?.trim().toLowerCase() ?? "";
-  const extension = allowed[contentType];
-  if (!extension) {
+  if (!allowed[contentType]) {
     throw new HttpError(400, "INVALID_PROOF", "Bukti harus JPEG, PNG, WebP, atau PDF");
   }
+  const extension = detectProofExtension(proof.bytes);
+  if (!extension) {
+    throw new HttpError(400, "INVALID_PROOF", "Isi bukti bukan JPEG, PNG, WebP, atau PDF yang valid");
+  }
   const dir = proofDirectory();
-  await mkdir(dir, { recursive: true });
+  await mkdir(dir, { recursive: true, mode: 0o700 });
   const filename = `${randomUUID()}${extension}`;
   const path = join(dir, filename);
-  await writeFile(path, proof.bytes);
+  await writeFile(path, proof.bytes, { mode: 0o600 });
   return {
     url: `${PROOF_URL_PREFIX}${filename}`,
     hash: createHash("sha256").update(proof.bytes).digest("hex"),

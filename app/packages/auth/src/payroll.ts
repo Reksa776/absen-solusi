@@ -1,5 +1,6 @@
 import { withTenant, writeAudit, type TenantContext } from "@absensi/database";
 
+import { csvDocument, csvRow } from "./csv.js";
 import { HttpError } from "./http.js";
 import { parseReportDay } from "./reports.js";
 import { dayKeyToDate, zonedDateKey } from "./zoned-day.js";
@@ -236,22 +237,24 @@ export async function getPayrollSummary(
     for (const log of logs) {
       const key = `${log.memberId}:${dayKey(log.workDate)}`;
       const entry = byMemberDay.get(key) ?? {};
+      // Waktu kejadian asli (client captured) untuk jam kerja & keterlambatan.
+      const at = log.clientCapturedAt ?? log.timestampServer;
       if (log.type === "CHECK_IN") {
         if (!entry.checkIn) {
-          entry.checkIn = log.timestampServer;
+          entry.checkIn = at;
           entry.workMode = log.workMode;
         }
-        entry.openSince = log.timestampServer;
+        entry.openSince = at;
       }
       if (log.type === "CHECK_OUT") {
         if (entry.openSince) {
-          const difference = log.timestampServer.getTime() - entry.openSince.getTime();
+          const difference = at.getTime() - entry.openSince.getTime();
           if (difference > 0) {
             entry.workMinutes = (entry.workMinutes ?? 0) + difference / 60_000;
           }
           entry.openSince = undefined;
         }
-        entry.checkOut = log.timestampServer;
+        entry.checkOut = at;
       }
       byMemberDay.set(key, entry);
     }
@@ -365,11 +368,6 @@ function localMinutes(date: Date, timeZone: string): number {
   return (hour % 24) * 60 + minute;
 }
 
-function csvValue(value: string | number): string {
-  const text = String(value);
-  return /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
-}
-
 export const PAYROLL_CSV_HEADER =
   "member_name,present_days,office_days,wfh_days,holiday_days,weekend_days,absent_days,late_incidents,late_minutes,work_minutes,work_hours,overtime_minutes,overtime_hours,wfc_days,leave_days,permit_days";
 
@@ -377,32 +375,27 @@ export function payrollSummaryToCsv(summary: PayrollSummary): {
   csv: string;
   rowCount: number;
 } {
-  const lines = [PAYROLL_CSV_HEADER];
-  for (const member of summary.members) {
-    lines.push(
-      [
-        member.name,
-        member.presentDays,
-        member.officeDays,
-        member.wfhDays,
-        member.holidayDays,
-        member.weekendDays,
-        member.absentDays,
-        member.lateIncidents,
-        member.lateMinutes,
-        member.workMinutes,
-        member.workHours,
-        member.overtimeMinutes,
-        member.overtimeHours,
-        member.wfcDays,
-        member.leaveDays,
-        member.permitDays,
-      ]
-        .map(csvValue)
-        .join(","),
-    );
-  }
-  return { csv: `${lines.join("\r\n")}\r\n`, rowCount: lines.length - 1 };
+  const lines = summary.members.map((member) =>
+    csvRow([
+      member.name,
+      member.presentDays,
+      member.officeDays,
+      member.wfhDays,
+      member.holidayDays,
+      member.weekendDays,
+      member.absentDays,
+      member.lateIncidents,
+      member.lateMinutes,
+      member.workMinutes,
+      member.workHours,
+      member.overtimeMinutes,
+      member.overtimeHours,
+      member.wfcDays,
+      member.leaveDays,
+      member.permitDays,
+    ]),
+  );
+  return { csv: csvDocument(PAYROLL_CSV_HEADER, lines), rowCount: lines.length };
 }
 
 export type PayrollExportResult = {

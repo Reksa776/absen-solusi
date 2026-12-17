@@ -26,6 +26,12 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<!-- Hanya jaringan lokal kantor yang boleh memakai HTTP; internet tetap ATS/HTTPS. -->
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>Kamera dipakai untuk mengambil foto selfie absensi dan bukti kunjungan client.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

@@ -130,12 +130,15 @@ test("A1: check-in dalam radius menulis attendance, foto filesystem, dan audit a
   assert.deepEqual(Object.keys(audit.metadata as object).sort(), [
     "accuracy_meters",
     "attendance_status",
+    "client_captured_at",
+    "client_timestamp_skew_seconds",
     "distance_meters",
     "early_leave_minutes",
     "late_minutes",
     "location_note",
     "office_id",
     "offline_synced",
+    "server_received_at",
     "suspicious_reasons",
     "wfh_request_id",
     "work_mode",
@@ -362,6 +365,104 @@ test("A10: Pola Kerja overnight mengaitkan check-out pagi H+1 ke workDate H", as
     lateMinutesForWorkPattern(new Date("2026-11-20T17:30:00.000Z"), rule, "Asia/Jakarta"),
     135,
   );
+});
+
+test("A11: client_captured_at tervalidasi disimpan bersama server_received_at", async () => {
+  const tenant = await tenantWithOffice("Client Time");
+  const serverNow = new Date("2026-11-20T10:00:00.000Z");
+  const captured = new Date("2026-11-20T02:00:00.000Z");
+  const result = await record(tenant.ctx, {
+    now: serverNow,
+    clientCapturedAt: captured,
+  });
+  assert.equal(result.timestampServer, serverNow.toISOString());
+  assert.equal(result.serverReceivedAt, serverNow.toISOString());
+  assert.equal(result.clientCapturedAt, captured.toISOString());
+  assert.equal(result.workDate, "2026-11-20");
+  const row = await db.attendanceLog.findUniqueOrThrow({ where: { id: result.id } });
+  assert.equal(row.timestampServer.toISOString(), serverNow.toISOString());
+  assert.equal(row.clientCapturedAt?.toISOString(), captured.toISOString());
+  const audit = await db.auditLog.findFirstOrThrow({
+    where: { action: "attendance.check_in", resourceId: result.id },
+  });
+  const metadata = audit.metadata as Record<string, unknown>;
+  assert.equal(metadata.client_captured_at, captured.toISOString());
+  assert.equal(metadata.server_received_at, serverNow.toISOString());
+  assert.equal(metadata.client_timestamp_skew_seconds, -28800);
+});
+
+test("A12: client_captured_at di masa depan atau terlalu lama ditolak", async () => {
+  const tenant = await tenantWithOffice("Client Time Invalid");
+  await rejectsWith(
+    () =>
+      record(tenant.ctx, {
+        now: new Date("2026-11-20T10:00:00.000Z"),
+        clientCapturedAt: new Date("2026-11-20T10:10:00.000Z"),
+      }),
+    400,
+    "INVALID_CLIENT_TIMESTAMP",
+  );
+  await rejectsWith(
+    () =>
+      record(tenant.ctx, {
+        now: new Date("2026-11-20T10:00:00.000Z"),
+        clientCapturedAt: new Date("2026-11-10T10:00:00.000Z"),
+      }),
+    400,
+    "CLIENT_TIMESTAMP_TOO_OLD",
+  );
+  assert.equal(await db.attendanceLog.count({ where: { tenantId: tenant.tenantId } }), 0);
+});
+
+test("A13: Idempotency-Key mengembalikan log yang sama termasuk client_captured_at", async () => {
+  const tenant = await tenantWithOffice("Replay Client Time");
+  const key = "client-replay-key-0001";
+  const captured = new Date("2026-11-20T02:00:00.000Z");
+  const first = await record(tenant.ctx, {
+    idempotencyKey: key,
+    now: new Date("2026-11-20T10:00:00.000Z"),
+    clientCapturedAt: captured,
+  });
+  const replay = await record(tenant.ctx, {
+    idempotencyKey: key,
+    now: new Date("2026-11-20T10:05:00.000Z"),
+    clientCapturedAt: new Date("2026-11-20T10:04:00.000Z"),
+  });
+  assert.equal(replay.id, first.id);
+  assert.equal(replay.clientCapturedAt, captured.toISOString());
+  assert.equal(replay.serverReceivedAt, first.serverReceivedAt);
+  assert.equal(
+    await db.attendanceLog.count({ where: { tenantId: tenant.tenantId } }),
+    1,
+  );
+  assert.equal(
+    await db.auditLog.count({
+      where: { action: "attendance.check_in", resourceId: first.id },
+    }),
+    1,
+  );
+});
+
+test("A14: check-out pagi H+1 menutup sesi check-in terbuka walau tanpa Pola Kerja overnight", async () => {
+  const tenant = await tenantWithOffice("Open Session");
+  const checkIn = await record(tenant.ctx, {
+    now: new Date("2026-11-20T15:00:00.000Z"),
+  });
+  assert.equal(checkIn.workDate, "2026-11-20");
+  const checkOut = await record(tenant.ctx, {
+    type: "CHECK_OUT",
+    now: new Date("2026-11-20T23:30:00.000Z"),
+  });
+  assert.equal(checkOut.workDate, "2026-11-20");
+});
+
+test("A15: sinkronisasi offline memakai client_captured_at sebagai workDate", async () => {
+  const tenant = await tenantWithOffice("Offline Date");
+  const result = await record(tenant.ctx, {
+    now: new Date("2026-11-21T10:00:00.000Z"),
+    clientCapturedAt: new Date("2026-11-20T02:00:00.000Z"),
+  });
+  assert.equal(result.workDate, "2026-11-20");
 });
 
 test("A9: koordinat identik berulang menandai suspicious; accuracy normal tidak", async () => {

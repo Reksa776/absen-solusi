@@ -64,6 +64,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
   ReminderSettings _reminder = const ReminderSettings();
   InstalledAppInfo _installed = InstalledAppInfo.unknown;
   int _pending = 0;
+  int _failed = 0;
+  String? _failedReason;
   bool _loading = true;
   bool _checking = false;
   bool _syncing = false;
@@ -156,11 +158,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     final installed = await _updates.installed();
     final pending = await _queue.count();
+    final failedEntries = await _queue.failed();
     final reminder = await _reminders.loadSettings();
     if (!mounted) return;
     setState(() {
       _installed = installed;
       _pending = pending;
+      _failed = failedEntries.length;
+      _failedReason = failedEntries.isEmpty
+          ? null
+          : failedEntries.last.lastError;
       _reminder = reminder;
     });
   }
@@ -358,15 +365,26 @@ class _ProfileScreenState extends State<ProfileScreen> {
     try {
       final synced = await _queue.sync(
         (entry) => widget.auth.api.syncOfflineAttendance(entry),
+        retryFailed: true,
+        isPermanentFailure: isPermanentSyncError,
       );
       final pending = await _queue.count();
+      final failedEntries = await _queue.failed();
       if (!mounted) return;
-      setState(() => _pending = pending);
+      setState(() {
+        _pending = pending;
+        _failed = failedEntries.length;
+        _failedReason = failedEntries.isEmpty
+            ? null
+            : failedEntries.last.lastError;
+      });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             synced > 0
                 ? '$synced absensi offline berhasil disinkronkan.'
+                : failedEntries.isNotEmpty
+                ? 'Sinkronisasi ditolak server: ${failedEntries.last.lastError ?? 'periksa data absensi'}.'
                 : 'Belum ada absensi yang dapat disinkronkan.',
           ),
         ),
@@ -1405,6 +1423,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Widget _offlineCard() {
     final pending = _pending > 0;
+    final failed = _failed > 0;
+    final hasIssue = pending || failed;
     return _card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1412,9 +1432,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
           Row(
             children: [
               Icon(
-                pending ? Icons.cloud_off : Icons.cloud_done_outlined,
+                failed
+                    ? Icons.error_outline
+                    : pending
+                    ? Icons.cloud_off
+                    : Icons.cloud_done_outlined,
                 size: 15,
-                color: pending ? AppColors.amber : AppColors.green,
+                color: failed
+                    ? AppColors.danger
+                    : pending
+                    ? AppColors.amber
+                    : AppColors.green,
               ),
               const SizedBox(width: 7),
               const Expanded(
@@ -1430,19 +1458,35 @@ class _ProfileScreenState extends State<ProfileScreen> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                 decoration: BoxDecoration(
-                  color: pending ? AppColors.yellowSoft : AppColors.greenSoft,
+                  color: failed
+                      ? AppColors.dangerSoft
+                      : pending
+                      ? AppColors.yellowSoft
+                      : AppColors.greenSoft,
                   borderRadius: BorderRadius.circular(999),
                   border: Border.all(
-                    color: pending ? AppColors.yellowLine : AppColors.greenLine,
+                    color: failed
+                        ? AppColors.danger.withValues(alpha: 0.28)
+                        : pending
+                        ? AppColors.yellowLine
+                        : AppColors.greenLine,
                   ),
                 ),
                 child: Text(
-                  pending ? '$_pending tertunda' : 'Tersinkron',
+                  failed
+                      ? '$_pending tertunda · $_failed gagal'
+                      : pending
+                      ? '$_pending tertunda'
+                      : 'Tersinkron',
                   key: const Key('profile-offline-status'),
                   style: TextStyle(
                     fontSize: 10.5,
                     fontWeight: FontWeight.w700,
-                    color: pending ? AppColors.yellowInk : AppColors.greenDark,
+                    color: failed
+                        ? AppColors.danger
+                        : pending
+                        ? AppColors.yellowInk
+                        : AppColors.greenDark,
                     fontFeatures: tabularFigures,
                   ),
                 ),
@@ -1451,7 +1495,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ),
           const SizedBox(height: 6),
           Text(
-            pending
+            failed
+                ? 'Ada absensi ditolak server dan tidak dikirim ulang otomatis. '
+                      'Perbaiki lalu tekan Sinkronkan sekarang.'
+                : pending
                 ? 'Absensi tersimpan di perangkat dan akan dikirim saat koneksi pulih.'
                 : 'Semua absensi di perangkat sudah terkirim ke server.',
             style: const TextStyle(
@@ -1460,7 +1507,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
               color: AppColors.muted,
             ),
           ),
-          if (pending) ...[
+          if (failed && _failedReason != null && _failedReason!.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Alasan terakhir: $_failedReason',
+              key: const Key('profile-offline-error'),
+              style: const TextStyle(
+                fontSize: 11,
+                height: 1.4,
+                color: AppColors.danger,
+              ),
+            ),
+          ],
+          if (hasIssue) ...[
             const SizedBox(height: 10),
             OutlinedButton.icon(
               key: const Key('profile-sync-offline'),
@@ -1471,7 +1530,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.sync, size: 16),
-              label: Text(_syncing ? 'Menyinkronkan…' : 'Sinkronkan sekarang'),
+              label: Text(
+                _syncing ? 'Menyinkronkan…' : 'Sinkronkan Sekarang',
+              ),
             ),
           ],
         ],

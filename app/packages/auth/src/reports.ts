@@ -1,5 +1,6 @@
 import { isUuid, withTenant, writeAudit, type TenantContext } from "@absensi/database";
 
+import { csvDocument, csvRow } from "./csv.js";
 import { HttpError } from "./http.js";
 import {
   createWorkPatternRuleIndex,
@@ -579,6 +580,7 @@ function indexLogs(
     type: string;
     workDate: Date;
     timestampServer: Date;
+    clientCapturedAt?: Date | null;
     workMode: string;
   }>,
 ): Map<string, DayAttendance> {
@@ -587,21 +589,22 @@ function indexLogs(
     const key = `${log.memberId}:${formatDay(log.workDate)}`;
     const entry =
       byMemberDay.get(key) ?? { sessions: [], open: false, anomaly: false };
+    const at = log.clientCapturedAt ?? log.timestampServer;
     if (log.type === "CHECK_IN") {
       if (!entry.checkIn) {
-        entry.checkIn = log.timestampServer;
+        entry.checkIn = at;
         entry.workMode = log.workMode;
       }
       if (entry.open) entry.anomaly = true;
-      entry.sessions.push({ checkIn: log.timestampServer });
+      entry.sessions.push({ checkIn: at });
       entry.open = true;
     } else if (log.type === "CHECK_OUT") {
-      entry.checkOut = log.timestampServer;
+      entry.checkOut = at;
       if (!entry.open) {
         entry.anomaly = true;
       } else {
         const session = entry.sessions[entry.sessions.length - 1];
-        if (session) session.checkOut = log.timestampServer;
+        if (session) session.checkOut = at;
         entry.open = false;
       }
     }
@@ -870,16 +873,12 @@ export async function getMonthlyReport(input: MonthlyReportInput): Promise<Month
   });
 }
 
-function csvValue(value: string): string {
-  return /[",\n\r]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
-}
-
 const CSV_HEADER =
   "member_name,date,check_in,check_out,work_hours,late_minutes,status,work_mode,leave_type,note";
 const CSV_STREAM_PAGE = 100;
 
 function csvLine(name: string, day: MonthlyDay): string {
-  return [
+  return csvRow([
     name,
     day.date,
     day.checkIn ?? "",
@@ -890,18 +889,16 @@ function csvLine(name: string, day: MonthlyDay): string {
     day.workMode ?? "",
     day.leaveType ?? "",
     day.note ?? "",
-  ]
-    .map(csvValue)
-    .join(",");
+  ]);
 }
 
 /** CSV payroll hanya memuat kolom yang disepakati; tanpa foto/koordinat/proof. */
 export function monthlyReportToCsv(report: MonthlyReport): { csv: string; rowCount: number } {
-  const lines = [CSV_HEADER];
+  const lines: string[] = [];
   for (const member of report.members) {
     for (const day of member.days) lines.push(csvLine(member.name, day));
   }
-  return { csv: `${lines.join("\r\n")}\r\n`, rowCount: lines.length - 1 };
+  return { csv: csvDocument(CSV_HEADER, lines), rowCount: lines.length };
 }
 
 export type CsvExportInput = {

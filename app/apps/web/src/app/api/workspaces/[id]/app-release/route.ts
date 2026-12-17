@@ -101,7 +101,17 @@ export async function POST(
       String(form.get("forceUpdate") ?? "").toLowerCase(),
     );
 
-    await storeApk(new Uint8Array(await file.arrayBuffer()));
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    // APK adalah arsip ZIP: pastikan magic bytes valid sebelum disimpan.
+    if (
+      bytes.byteLength < 4 ||
+      bytes[0] !== 0x50 ||
+      bytes[1] !== 0x4b ||
+      (bytes[2] !== 0x03 && bytes[2] !== 0x05 && bytes[2] !== 0x07)
+    ) {
+      throw new HttpError(400, "INVALID_APK", "Isi berkas bukan APK/ZIP yang valid.");
+    }
+    await storeApk(bytes);
     const version = await writeMobileVersion({
       latestVersion,
       buildNumber,

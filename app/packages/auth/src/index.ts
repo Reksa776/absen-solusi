@@ -846,6 +846,7 @@ export {
 export {
   listAttendanceRecords,
   attendanceRecordsToCsv,
+  exportAttendanceRecordsCsv,
   listAttendanceApprovals,
   reviewAttendanceRecord,
   type AttendanceRecordSummary,

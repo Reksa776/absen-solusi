@@ -6,6 +6,7 @@ import {
   type TenantContext,
 } from "@absensi/database";
 
+import { csvDocument, csvRow } from "./csv.js";
 import { HttpError } from "./http.js";
 import { createInAppNotification } from "./inbox.js";
 import { reviewOutOfTownAttendance } from "./attendance-review.js";
@@ -25,6 +26,8 @@ export type AttendanceRecordSummary = {
   type: string;
   workDate: string;
   timestampServer: string;
+  serverReceivedAt: string;
+  clientCapturedAt: string | null;
   latitude: number;
   longitude: number;
   accuracyMeters: number;
@@ -127,6 +130,8 @@ function toRecord(row: AttendanceRecordRow): AttendanceRecordSummary {
     type: row.type,
     workDate: row.workDate.toISOString().slice(0, 10),
     timestampServer: row.timestampServer.toISOString(),
+    serverReceivedAt: row.timestampServer.toISOString(),
+    clientCapturedAt: row.clientCapturedAt?.toISOString() ?? null,
     latitude: row.latitude,
     longitude: row.longitude,
     accuracyMeters: row.accuracyMeters,
@@ -167,6 +172,51 @@ function toRecord(row: AttendanceRecordRow): AttendanceRecordSummary {
   };
 }
 
+type AttendanceRecordFilters = {
+  ctx: TenantContext;
+  workspaceId: string;
+  date?: string | undefined;
+  from?: string | undefined;
+  to?: string | undefined;
+  type?: string | undefined;
+  approvalStatus?: string | undefined;
+  workMode?: string | undefined;
+  memberId?: string | undefined;
+};
+
+function recordWhere(input: AttendanceRecordFilters): Prisma.AttendanceLogWhereInput {
+  assertRead(input.ctx);
+  assertWorkspaceReadClaim(input.ctx, input.workspaceId);
+  const date = day(input.date, "Tanggal");
+  const from = day(input.from, "Dari tanggal");
+  const to = day(input.to, "Sampai tanggal");
+  const type = filterValue(input.type, RECORD_TYPES, "Tipe presensi");
+  const approvalStatus = filterValue(input.approvalStatus, APPROVAL_STATUSES, "Status approval");
+  const workModeFilter = filterValue(input.workMode, WORK_MODE_FILTERS, "Mode kerja");
+  if (input.memberId && !isUuid(input.memberId)) {
+    throw new HttpError(400, "INVALID_MEMBER", "Karyawan tidak valid");
+  }
+  return {
+    ...(date ? { workDate: date } : {}),
+    ...(from || to
+      ? {
+          workDate: {
+            ...(from ? { gte: from } : {}),
+            ...(to ? { lte: to } : {}),
+          },
+        }
+      : {}),
+    ...(type ? { type } : {}),
+    ...(approvalStatus ? { approvalStatus } : {}),
+    ...(workModeFilter
+      ? workModeFilter === "WFO"
+        ? { workMode: "OFFICE" }
+        : { workMode: workModeFilter }
+      : {}),
+    ...(input.memberId ? { memberId: input.memberId } : {}),
+  };
+}
+
 export async function listAttendanceRecords(input: {
   ctx: TenantContext;
   workspaceId: string;
@@ -179,39 +229,11 @@ export async function listAttendanceRecords(input: {
   memberId?: string | undefined;
   limit?: number | undefined;
 }): Promise<AttendanceRecordSummary[]> {
-  assertRead(input.ctx);
-  assertWorkspaceReadClaim(input.ctx, input.workspaceId);
-  const date = day(input.date, "Tanggal");
-  const from = day(input.from, "Dari tanggal");
-  const to = day(input.to, "Sampai tanggal");
-  const type = filterValue(input.type, RECORD_TYPES, "Tipe presensi");
-  const approvalStatus = filterValue(input.approvalStatus, APPROVAL_STATUSES, "Status approval");
-  const workModeFilter = filterValue(input.workMode, WORK_MODE_FILTERS, "Mode kerja");
-  if (input.memberId && !isUuid(input.memberId)) {
-    throw new HttpError(400, "INVALID_MEMBER", "Karyawan tidak valid");
-  }
+  const where = recordWhere(input);
   const limit = Math.min(Math.max(Number(input.limit ?? 200), 1), 500);
   const rows = await withTenant(input.ctx, (db) =>
     db.attendanceLog.findMany({
-      where: {
-        ...(date ? { workDate: date } : {}),
-        ...(from || to
-          ? {
-              workDate: {
-                ...(from ? { gte: from } : {}),
-                ...(to ? { lte: to } : {}),
-              },
-            }
-          : {}),
-        ...(type ? { type } : {}),
-        ...(approvalStatus ? { approvalStatus } : {}),
-        ...(workModeFilter
-          ? workModeFilter === "WFO"
-            ? { workMode: "OFFICE" }
-            : { workMode: workModeFilter }
-          : {}),
-        ...(input.memberId ? { memberId: input.memberId } : {}),
-      },
+      where,
       include: RECORD_INCLUDE,
       orderBy: [{ timestampServer: "desc" }, { id: "desc" }],
       take: limit,
@@ -224,6 +246,8 @@ export function attendanceRecordsToCsv(rows: AttendanceRecordSummary[]): string 
   const header = [
     "work_date",
     "timestamp_server",
+    "server_received_at",
+    "client_captured_at",
     "member_name",
     "member_email",
     "division",
@@ -241,14 +265,12 @@ export function attendanceRecordsToCsv(rows: AttendanceRecordSummary[]): string 
     "notes",
     "photo_url",
   ].join(",");
-  const escape = (value: unknown) => {
-    const text = value === null || value === undefined ? "" : String(value);
-    return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
-  };
   const lines = rows.map((row) =>
-    [
+    csvRow([
       row.workDate,
       row.timestampServer,
+      row.serverReceivedAt,
+      row.clientCapturedAt,
       row.memberName,
       row.memberEmail,
       row.divisionName,
@@ -265,11 +287,65 @@ export function attendanceRecordsToCsv(rows: AttendanceRecordSummary[]): string 
       row.deviceInfo,
       row.notes,
       row.photoUrl,
-    ]
-      .map(escape)
-      .join(","),
+    ]),
   );
-  return [header, ...lines].join("\n");
+  return csvDocument(header, lines);
+}
+
+/**
+ * Export seluruh baris yang cocok filter tanpa batas 500 diam-diam. Data
+ * dibaca per halaman skip agar lengkap dan audit `report.export` dicatat.
+ */
+export async function exportAttendanceRecordsCsv(input: AttendanceRecordFilters & {
+  ip?: string | null;
+  userAgent?: string | null;
+}): Promise<{ filename: string; csv: string; rowCount: number }> {
+  const where = recordWhere(input);
+  const rows = await withTenant(input.ctx, async (db) => {
+    const all: AttendanceRecordSummary[] = [];
+    const pageSize = 500;
+    for (;;) {
+      const batch = await db.attendanceLog.findMany({
+        where,
+        include: RECORD_INCLUDE,
+        orderBy: [{ timestampServer: "desc" }, { id: "desc" }],
+        skip: all.length,
+        take: pageSize,
+      });
+      all.push(...batch.map(toRecord));
+      if (batch.length < pageSize) break;
+    }
+    return all;
+  });
+  const csv = attendanceRecordsToCsv(rows);
+  const rowCount = rows.length;
+  await withTenant(input.ctx, async (db) => {
+    await writeAudit(
+      {
+        tenantId: input.ctx.tenantId,
+        actorType: "USER",
+        actorUserId: input.ctx.userId,
+        actorMemberId: input.ctx.memberId,
+        action: "report.export",
+        resourceType: "report",
+        resourceId: input.workspaceId,
+        metadata: {
+          report: "attendance_records",
+          from: input.from ?? null,
+          to: input.to ?? null,
+          date: input.date ?? null,
+          format: "csv",
+          rowCount,
+          resourceId: input.workspaceId,
+        },
+        ip: input.ip ?? null,
+        userAgent: input.userAgent ?? null,
+      },
+      db as never,
+    );
+  });
+  const stamp = new Date().toISOString().slice(0, 10);
+  return { filename: `rekap-presensi-${stamp}.csv`, csv, rowCount };
 }
 
 export async function listAttendanceApprovals(input: {

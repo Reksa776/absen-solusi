@@ -1,5 +1,6 @@
 import { isUuid, withTenant, writeAudit, type TenantContext } from "@absensi/database";
 
+import { csvDocument, csvRow } from "./csv.js";
 import { HttpError } from "./http.js";
 import {
   createWorkPatternRuleIndex,
@@ -222,14 +223,15 @@ export async function getAttendancePeriodSummary(
     for (const log of logs) {
       const key = `${log.memberId}:${dayKey(log.workDate)}`;
       const entry = byMemberDay.get(key) ?? {};
+      const at = log.clientCapturedAt ?? log.timestampServer;
       if (log.type === "CHECK_IN" && !entry.checkIn) {
-        entry.checkIn = log.timestampServer;
+        entry.checkIn = at;
         entry.workMode = log.workMode;
         entry.approved = log.approvalStatus === "APPROVED";
       }
       if (log.type === "CHECK_OUT") {
         // Sesi terakhir yang menutup hari; sesi sebelumnya tetap dihitung hadir.
-        entry.checkOut = log.timestampServer;
+        entry.checkOut = at;
       }
       byMemberDay.set(key, entry);
     }
@@ -360,11 +362,6 @@ export async function getAttendancePeriodSummary(
   });
 }
 
-function csvValue(value: string | number): string {
-  const text = String(value);
-  return /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
-}
-
 export const ATTENDANCE_PERIOD_CSV_HEADER =
   "member_name,division,present_days,on_time_days,late_minutes,early_leave_days,permit_days,leave_days,wfh_days,wfc_days,out_of_town_days,absent_days";
 
@@ -372,28 +369,23 @@ export function attendancePeriodToCsv(summary: AttendancePeriodSummary): {
   csv: string;
   rowCount: number;
 } {
-  const lines = [ATTENDANCE_PERIOD_CSV_HEADER];
-  for (const member of summary.members) {
-    lines.push(
-      [
-        member.name,
-        member.divisionName ?? "",
-        member.presentDays,
-        member.onTimeDays,
-        member.lateMinutes,
-        member.earlyLeaveDays,
-        member.permitDays,
-        member.leaveDays,
-        member.wfhDays,
-        member.wfcDays,
-        member.outOfTownDays,
-        member.absentDays,
-      ]
-        .map(csvValue)
-        .join(","),
-    );
-  }
-  return { csv: `${lines.join("\r\n")}\r\n`, rowCount: lines.length - 1 };
+  const lines = summary.members.map((member) =>
+    csvRow([
+      member.name,
+      member.divisionName ?? "",
+      member.presentDays,
+      member.onTimeDays,
+      member.lateMinutes,
+      member.earlyLeaveDays,
+      member.permitDays,
+      member.leaveDays,
+      member.wfhDays,
+      member.wfcDays,
+      member.outOfTownDays,
+      member.absentDays,
+    ]),
+  );
+  return { csv: csvDocument(ATTENDANCE_PERIOD_CSV_HEADER, lines), rowCount: lines.length };
 }
 
 export async function exportAttendancePeriodCsv(

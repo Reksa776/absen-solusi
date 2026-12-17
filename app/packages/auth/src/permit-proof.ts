@@ -31,6 +31,42 @@ export function permitProofDirectory(): string {
   return process.env.PERMIT_PROOF_DIR ?? join(process.cwd(), "storage", "permits");
 }
 
+function detectProof(bytes: Uint8Array): { extension: string; mime: string } | null {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return CONTENT_TYPES["image/jpeg"] ?? null;
+  }
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return CONTENT_TYPES["image/png"] ?? null;
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return CONTENT_TYPES["image/webp"] ?? null;
+  }
+  if (bytes.length >= 5 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d) {
+    return CONTENT_TYPES["application/pdf"] ?? null;
+  }
+  return null;
+}
+
 function validContentType(value: string): { extension: string; mime: string } {
   const normalized = value.toLowerCase().split(";")[0]?.trim() ?? "";
   const type = CONTENT_TYPES[normalized];
@@ -51,11 +87,19 @@ export async function storePermitProof(
   if (proof.bytes.byteLength === 0 || proof.bytes.byteLength > MAX_PERMIT_PROOF_BYTES) {
     throw new HttpError(400, "INVALID_PROOF", "Bukti izin maksimal 5 MB");
   }
-  const type = validContentType(proof.contentType);
+  validContentType(proof.contentType);
+  const type = detectProof(proof.bytes);
+  if (!type) {
+    throw new HttpError(
+      400,
+      "INVALID_PROOF",
+      "Isi bukti izin bukan JPEG, PNG, WebP, atau PDF yang valid",
+    );
+  }
   const filename = `${id}.${type.extension}`;
   const directory = resolve(permitProofDirectory());
-  await mkdir(directory, { recursive: true });
-  await writeFile(join(directory, filename), proof.bytes);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await writeFile(join(directory, filename), proof.bytes, { mode: 0o600 });
   return {
     proofHash: createHash("sha256").update(proof.bytes).digest("hex"),
     proofFileName: filename,

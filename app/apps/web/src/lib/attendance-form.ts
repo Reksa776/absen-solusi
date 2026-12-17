@@ -24,3 +24,20 @@ export async function photoField(form: FormData): Promise<AttendancePhoto> {
 export function attendanceType(path: string): AttendanceType {
   return path.endsWith("check-out") ? "CHECK_OUT" : "CHECK_IN";
 }
+
+/** Parse client_captured_at ISO-8601 dari multipart; kosong berarti null. */
+export function clientCapturedAtField(form: FormData): Date | null {
+  const raw = form.get("client_captured_at");
+  if (raw === null || raw === undefined) return null;
+  const text = String(raw).trim();
+  if (!text) return null;
+  const parsed = new Date(text);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new HttpError(
+      400,
+      "INVALID_CLIENT_TIMESTAMP",
+      "Format client_captured_at tidak valid (harus ISO-8601)",
+    );
+  }
+  return parsed;
+}

@@ -10,6 +10,12 @@ fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT/apps/mobile"
 
+# .env tidak di-commit; untuk build CI/debug gunakan contoh konfigurasi bila belum ada.
+if [ ! -f .env ]; then
+  cp .env.example .env
+  echo "MOBILE_CI: .env tidak ditemukan, memakai .env.example"
+fi
+
 flutter pub get
 flutter analyze
 flutter test

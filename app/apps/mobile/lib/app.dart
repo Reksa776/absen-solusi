@@ -123,3 +123,74 @@ class _AppUpdateGateState extends State<_AppUpdateGate> {
   @override
   Widget build(BuildContext context) => widget.child;
 }
+
+/// Layar error konfigurasi saat `.env` tidak ada atau URL tidak valid.
+class ConfigurationErrorApp extends StatelessWidget {
+  const ConfigurationErrorApp({super.key, required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Absensi',
+      debugShowCheckedModeBanner: false,
+      theme: buildAppTheme(),
+      home: Scaffold(
+        key: const Key('config-error-screen'),
+        backgroundColor: AppColors.canvas,
+        body: SafeArea(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(
+                      Icons.settings_ethernet,
+                      size: 34,
+                      color: AppColors.danger,
+                    ),
+                    const SizedBox(height: 14),
+                    const Text(
+                      'Konfigurasi aplikasi belum lengkap',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      message,
+                      key: const Key('config-error-message'),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        height: 1.5,
+                        color: AppColors.muted,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    const Text(
+                      'Salin apps/mobile/.env.example menjadi apps/mobile/.env, '
+                      'isi API_PUBLIC_URL (HTTPS) dan/atau API_LOCAL_URL (LAN), '
+                      'lalu build ulang aplikasi.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        height: 1.5,
+                        color: AppColors.ink,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

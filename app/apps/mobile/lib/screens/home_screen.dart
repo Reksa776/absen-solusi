@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/api_client.dart';
 import '../core/app_config.dart';
+import '../core/connection_manager.dart';
 import '../models/attendance_log.dart';
 import '../models/broadcast.dart';
 import '../models/employee_request.dart';
@@ -22,6 +23,7 @@ import '../services/auth_service.dart';
 import '../services/live_sync.dart';
 import '../services/location_service.dart';
 import '../services/offline_attendance_queue.dart';
+import '../services/offline_photo_storage.dart';
 import '../services/push_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/geofence_map.dart' show distanceMeters;
@@ -85,6 +87,7 @@ class HomeScreen extends StatefulWidget {
     this.photoTaker,
     this.pushService,
     this.offlineQueue,
+    this.offlineDirectory,
     this.reminderService,
     this.updateService,
     this.onOpenActivity,
@@ -96,6 +99,7 @@ class HomeScreen extends StatefulWidget {
   final PhotoTaker? photoTaker;
   final PushService? pushService;
   final OfflineAttendanceQueue? offlineQueue;
+  final Future<Directory> Function()? offlineDirectory;
   final AttendanceReminderService? reminderService;
   final AppUpdateService? updateService;
   final VoidCallback? onOpenActivity;
@@ -105,14 +109,18 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   late final LocationService _location;
   late final OfflineAttendanceQueue _offlineQueue;
   late final AttendanceReminderService _reminders;
   int _pendingOffline = 0;
+  int _failedOffline = 0;
+  String? _failedOfflineReason;
+  List<OfflineAttendanceEntry> _pendingEntries = const [];
   bool _syncingOffline = false;
   Timer? _offlineRetry;
   List<OfficeLocation> _offices = const [];
+  List<AttendanceLog> _history = const [];
   List<AttendanceLog> _today = const [];
   WorkSchedule? _schedule;
   MemberDevice? _device;
@@ -142,13 +150,21 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _location = widget.locationService ?? LocationService();
     _offlineQueue = widget.offlineQueue ?? OfflineAttendanceQueue();
     _reminders = widget.reminderService ?? AttendanceReminderService();
-    unawaited(_refreshOffline().then((_) => _syncOffline()));
-    // Retry berkala: koneksi yang pulih menyinkronkan antrean tanpa aksi user.
-    _offlineRetry = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (_pendingOffline > 0 && !_syncingOffline) unawaited(_syncOffline());
+    widget.auth.api.connection?.addListener(_onConnectionChanged);
+    unawaited(_refreshOffline().then((_) => _syncOffline(showMessage: false)));
+    // Retry berkala + probe ulang endpoint: koneksi yang pulih menyinkronkan
+    // antrean tanpa aksi user, dan indikator jalur ikut diperbarui.
+    _offlineRetry = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (!mounted) return;
+      final connection = widget.auth.api.connection;
+      if (connection != null) unawaited(connection.refresh());
+      if (_pendingOffline > 0 && !_syncingOffline) {
+        unawaited(_syncOffline(showMessage: false));
+      }
     });
     unawaited(
       PushRegistrar.register(
@@ -164,9 +180,39 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    widget.auth.api.connection?.removeListener(_onConnectionChanged);
     LiveSync.instance.removeListener(_onLiveSync);
     _offlineRetry?.cancel();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_onResume());
+  }
+
+  Future<void> _onResume() async {
+    if (!mounted) return;
+    await widget.auth.api.connection?.refresh();
+    if (!mounted) return;
+    await _refreshOffline();
+    if (_pendingOffline > 0 && !_syncingOffline) {
+      await _syncOffline(showMessage: false);
+    }
+    if (mounted && !_submitting) await _load(silent: true);
+  }
+
+  void _onConnectionChanged() {
+    if (!mounted) return;
+    setState(() {});
+    final connection = widget.auth.api.connection;
+    if (connection != null &&
+        !connection.isOffline &&
+        _pendingOffline > 0 &&
+        !_syncingOffline) {
+      unawaited(_syncOffline(showMessage: false));
+    }
   }
 
   void _onLiveSync() {
@@ -192,9 +238,8 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!mounted) return;
       setState(() {
         _offices = results[0] as List<OfficeLocation>;
-        _today = (results[1] as List<AttendanceLog>)
-            .where(_isToday)
-            .toList(growable: false);
+        _history = results[1] as List<AttendanceLog>;
+        _today = _history.where(_isToday).toList(growable: false);
         _wfhToday = (results[2] as List<WfhRequest>).any(
           (row) =>
               row.status == 'APPROVED' && _isSameDay(row.date, DateTime.now()),
@@ -352,13 +397,36 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   String get _nextAction {
-    if (_today.isEmpty) return 'CHECK_IN';
-    var latest = _today.first;
-    for (final row in _today.skip(1)) {
-      if (row.timestampServer.isAfter(latest.timestampServer)) latest = row;
+    final now = DateTime.now().toUtc();
+    final items = <({String type, DateTime at})>[];
+    for (final log in _history) {
+      final at = log.timestampServer.toUtc();
+      final age = now.difference(at);
+      if (log.isCheckIn) {
+        // Sesi overnight yang masih terbuka (<= 24 jam) tetap butuh check-out.
+        if (age >= Duration.zero && age <= const Duration(hours: 24)) {
+          items.add((type: 'CHECK_IN', at: at));
+        }
+      } else if (_isToday(log)) {
+        items.add((type: 'CHECK_OUT', at: at));
+      }
     }
+    for (final entry in _pendingEntries) {
+      final at = entry.clientCapturedAt.toUtc();
+      final age = now.difference(at);
+      final sameDay = _isSameDay(at.toLocal(), now.toLocal());
+      final openOvernight =
+          entry.type == 'CHECK_IN' &&
+          age >= Duration.zero &&
+          age <= const Duration(hours: 24);
+      if (sameDay || openOvernight) {
+        items.add((type: entry.type, at: at));
+      }
+    }
+    if (items.isEmpty) return 'CHECK_IN';
+    items.sort((left, right) => left.at.compareTo(right.at));
     // Sesi terakhir yang sudah keluar membuka siklus presensi berikutnya.
-    return latest.isCheckIn ? 'CHECK_OUT' : 'CHECK_IN';
+    return items.last.type == 'CHECK_IN' ? 'CHECK_OUT' : 'CHECK_IN';
   }
 
   double? get _distance {
@@ -480,6 +548,8 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _startAttendance() async {
     final action = _nextAction;
     if (_locating || _submitting) return;
+    // Waktu asli saat pengguna tap absen (dipakai untuk client_captured_at).
+    final capturedAt = DateTime.now().toUtc();
 
     if (_remoteMode) {
       if (_workMode == 'WFC' && _locationNote.length < 3) {
@@ -543,10 +613,15 @@ class _HomeScreenState extends State<HomeScreen> {
       distance: distance,
     );
     if (photo == null || !mounted) return;
-    await _send(action, reading, photo);
+    await _send(action, reading, photo, capturedAt);
   }
 
-  Future<void> _send(String action, GpsReading gps, Uint8List photo) async {
+  Future<void> _send(
+    String action,
+    GpsReading gps,
+    Uint8List photo,
+    DateTime capturedAt,
+  ) async {
     setState(() {
       _submitting = true;
       _error = null;
@@ -580,6 +655,7 @@ class _HomeScreenState extends State<HomeScreen> {
           outOfTownReason: reason,
           locationNote: remote ? _locationNote : null,
           workPlanItems: remote ? _workPlanTitles : const [],
+          clientCapturedAt: capturedAt,
         );
       } else {
         await api.checkOut(
@@ -592,6 +668,7 @@ class _HomeScreenState extends State<HomeScreen> {
           workMode: workMode,
           outOfTownReason: reason,
           locationNote: remote ? _locationNote : null,
+          clientCapturedAt: capturedAt,
         );
       }
       unawaited(
@@ -615,7 +692,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!mounted) return;
       setState(() => _error = messageForApiError(error));
     } catch (_) {
-      await _saveOffline(action, gps, photo, deviceInfo);
+      await _saveOffline(action, gps, photo, deviceInfo, capturedAt);
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -647,9 +724,16 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _refreshOffline() async {
-    final count = await _offlineQueue.count();
+    final all = await _offlineQueue.all();
     if (!mounted) return;
-    setState(() => _pendingOffline = count);
+    final pending = all.where((entry) => !entry.isFailed).toList(growable: false);
+    final failed = all.where((entry) => entry.isFailed).toList(growable: false);
+    setState(() {
+      _pendingOffline = pending.length;
+      _pendingEntries = pending;
+      _failedOffline = failed.length;
+      _failedOfflineReason = failed.isEmpty ? null : failed.last.lastError;
+    });
   }
 
   Future<void> _saveOffline(
@@ -657,15 +741,34 @@ class _HomeScreenState extends State<HomeScreen> {
     GpsReading gps,
     Uint8List photo,
     String deviceInfo,
+    DateTime capturedAt,
   ) async {
     try {
-      final key = createIdempotencyKey();
-      final directory = Directory(
-        '${Directory.systemTemp.path}/absensi_offline',
+      final existing = await _offlineQueue.all();
+      final duplicate = await _offlineQueue.hasDuplicateSession(
+        type: action,
+        capturedAt: capturedAt,
+        entries: existing,
       );
+      if (duplicate) {
+        if (!mounted) return;
+        setState(() => _error = null);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Absensi yang sama untuk hari ini sudah ada di antrean offline.',
+            ),
+          ),
+        );
+        return;
+      }
+      final key = createIdempotencyKey();
+      final directory = await (widget.offlineDirectory ??
+          offlineAttendancePhotoDirectory)();
       await directory.create(recursive: true);
       final path = '${directory.path}/$key.jpg';
       await File(path).writeAsBytes(photo, flush: true);
+      final identity = await widget.auth.api.resolveDeviceIdentity();
       await _offlineQueue.add(
         OfflineAttendanceEntry(
           type: action,
@@ -673,11 +776,20 @@ class _HomeScreenState extends State<HomeScreen> {
           longitude: gps.longitude,
           accuracyMeters: gps.accuracyMeters,
           isMockLocation: gps.isMocked,
-          clientCapturedAt: DateTime.now().toUtc(),
+          clientCapturedAt: capturedAt.toUtc(),
           photoPath: path,
           idempotencyKey: key,
           workMode: _outOfTown ? 'OUT_OF_TOWN' : _workMode,
           outOfTownReason: _outOfTown ? _outOfTownReason.trim() : null,
+          locationNote: _remoteMode ? _locationNote : null,
+          workPlanItems: _remoteMode && action == 'CHECK_IN'
+              ? _workPlanTitles
+              : const [],
+          deviceId: identity.deviceId,
+          deviceName: identity.deviceName,
+          devicePlatform: identity.platform,
+          deviceModel: identity.deviceModel,
+          deviceManufacturer: identity.deviceManufacturer,
         ),
       );
       await _refreshOffline();
@@ -686,7 +798,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Tidak ada koneksi. Absensi disimpan dan akan disinkronkan.',
+            'Tidak ada koneksi. Absensi disimpan di perangkat dan akan disinkronkan.',
           ),
         ),
       );
@@ -699,12 +811,18 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _syncOffline() async {
-    if (_syncingOffline || _pendingOffline == 0) return;
+  Future<void> _syncOffline({
+    bool retryFailed = false,
+    bool showMessage = true,
+  }) async {
+    if (_syncingOffline) return;
+    if (_pendingOffline == 0 && !(retryFailed && _failedOffline > 0)) return;
     setState(() => _syncingOffline = true);
     try {
       final synced = await _offlineQueue.sync(
         (entry) => widget.auth.api.syncOfflineAttendance(entry),
+        retryFailed: retryFailed,
+        isPermanentFailure: isPermanentSyncError,
       );
       await _refreshOffline();
       if (!mounted) return;
@@ -715,10 +833,14 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         );
         await _load();
-      } else {
+      } else if (showMessage) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Sinkronisasi gagal. Periksa koneksi Anda.'),
+          SnackBar(
+            content: Text(
+              _failedOffline > 0
+                  ? 'Sinkronisasi ditolak server: ${_failedOfflineReason ?? 'periksa data absensi'}.'
+                  : 'Sinkronisasi gagal. Periksa koneksi Anda.',
+            ),
           ),
         );
       }
@@ -1019,8 +1141,9 @@ class _HomeScreenState extends State<HomeScreen> {
                       : RefreshIndicator(
                           color: AppColors.green,
                           onRefresh: () async {
+                            await widget.auth.api.connection?.refresh();
                             await _load();
-                            await _syncOffline();
+                            await _syncOffline(retryFailed: true, showMessage: false);
                           },
                           child: SingleChildScrollView(
                             physics: const AlwaysScrollableScrollPhysics(),
@@ -1032,7 +1155,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                   _deviceBanner(_device!),
                                   const SizedBox(height: 10),
                                 ],
-                                if (_pendingOffline > 0) ...[
+                                if (_pendingOffline > 0 ||
+                                    _failedOffline > 0) ...[
                                   _offlineBanner(),
                                   const SizedBox(height: 10),
                                 ],
@@ -1200,7 +1324,79 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ],
           ),
+          if (widget.auth.api.connection != null) ...[
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: _connectionBadge(widget.auth.api.connection!),
+            ),
+          ],
         ],
+      ),
+    );
+  }
+
+  Widget _connectionBadge(ConnectionManager connection) {
+    final offline = connection.isOffline;
+    final local = connection.route == ConnectionRoute.local;
+    final foreground = offline
+        ? AppColors.danger
+        : local
+        ? AppColors.yellowInk
+        : AppColors.greenDark;
+    final background = offline
+        ? AppColors.dangerSoft
+        : local
+        ? AppColors.yellowSoft
+        : AppColors.greenSoft;
+    final border = offline
+        ? AppColors.danger.withValues(alpha: 0.28)
+        : local
+        ? AppColors.yellowLine
+        : AppColors.greenLine;
+    return Tooltip(
+      message: connection.isOffline
+          ? 'Tidak ada endpoint yang dapat dijangkau'
+          : 'Endpoint aktif: ${connection.active.baseUrl}',
+      child: InkWell(
+        key: const Key('home-connection-route'),
+        borderRadius: BorderRadius.circular(999),
+        onTap: () => unawaited(connection.refresh()),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          decoration: BoxDecoration(
+            color: background,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: border),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                offline
+                    ? Icons.cloud_off
+                    : local
+                    ? Icons.wifi_tethering
+                    : Icons.cloud_done_outlined,
+                size: 11,
+                color: foreground,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                connection.endpointDisplay,
+                key: const Key('home-connection-endpoint'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w700,
+                  color: foreground,
+                  fontFeatures: tabularFigures,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1958,42 +2154,60 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _offlineBanner() {
+    final hasFailed = _failedOffline > 0;
+    final foreground = hasFailed ? AppColors.danger : AppColors.yellowInk;
+    final background = hasFailed ? AppColors.dangerSoft : AppColors.yellowSoft;
+    final border = hasFailed
+        ? AppColors.danger.withValues(alpha: 0.28)
+        : AppColors.yellowLine;
+    final label = _pendingOffline > 0
+        ? '$_pendingOffline absensi menunggu sinkronisasi'
+              '${hasFailed ? ' · $_failedOffline gagal' : ''}'
+        : '$_failedOffline absensi gagal disinkronkan';
     return Container(
       key: const Key('offline-queue-banner'),
       padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
       decoration: BoxDecoration(
-        color: AppColors.yellowSoft,
+        color: background,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppColors.yellowLine),
+        border: Border.all(color: border),
       ),
       child: Row(
         children: [
-          const Icon(Icons.cloud_off, size: 16, color: AppColors.yellowInk),
+          Icon(
+            hasFailed ? Icons.error_outline : Icons.cloud_off,
+            size: 16,
+            color: foreground,
+          ),
           const SizedBox(width: 7),
           Expanded(
             child: Text(
-              '$_pendingOffline absensi menunggu sinkronisasi',
-              style: const TextStyle(
+              label,
+              style: TextStyle(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w600,
-                color: AppColors.yellowInk,
+                color: foreground,
                 fontFeatures: tabularFigures,
               ),
             ),
           ),
           TextButton(
             key: const Key('sync-offline-now'),
-            onPressed: _syncingOffline ? null : _syncOffline,
+            onPressed: _syncingOffline
+                ? null
+                : () => _syncOffline(retryFailed: true),
             style: TextButton.styleFrom(
               minimumSize: const Size(0, 30),
               padding: const EdgeInsets.symmetric(horizontal: 6),
-              foregroundColor: AppColors.yellowInk,
+              foregroundColor: foreground,
               textStyle: const TextStyle(
                 fontSize: 10.5,
                 fontWeight: FontWeight.w700,
               ),
             ),
-            child: Text(_syncingOffline ? 'Menyinkronkan…' : 'Sinkronkan'),
+            child: Text(
+              _syncingOffline ? 'Menyinkronkan…' : 'Sinkronkan Sekarang',
+            ),
           ),
         ],
       ),

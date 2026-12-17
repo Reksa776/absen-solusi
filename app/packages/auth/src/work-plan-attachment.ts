@@ -87,8 +87,8 @@ export async function storeWorkPlanAttachment(
     throw new HttpError(400, "INVALID_ATTACHMENT", "Isi file bukan gambar yang valid");
   }
   const directory = resolve(workPlanAttachmentDirectory());
-  await mkdir(directory, { recursive: true });
-  await writeFile(join(directory, id), input.bytes);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await writeFile(join(directory, id), input.bytes, { mode: 0o600 });
   return {
     url: `${WORK_PLAN_ATTACHMENT_URL_PREFIX}${id}/attachment`,
     hash: createHash("sha256").update(input.bytes).digest("hex"),

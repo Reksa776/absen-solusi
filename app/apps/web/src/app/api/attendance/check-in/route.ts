@@ -7,7 +7,7 @@ import {
 } from "@absensi/auth";
 
 import { handleRouteError } from "@/lib/api";
-import { numberField, photoField } from "@/lib/attendance-form";
+import { clientCapturedAtField, numberField, photoField } from "@/lib/attendance-form";
 
 export const dynamic = "force-dynamic";
 
@@ -75,6 +75,7 @@ export async function POST(request: Request): Promise<Response> {
       notes: typeof form.get("notes") === "string" ? String(form.get("notes")) : null,
       faceVerified: form.get("face_verified") === "true",
       photo: await photoField(form),
+      clientCapturedAt: clientCapturedAtField(form),
       ip: getClientIp(request),
       userAgent: request.headers.get("user-agent"),
       idempotencyKey,

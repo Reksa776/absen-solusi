@@ -28,6 +28,14 @@ import {
 export const ACCURACY_THRESHOLD_METERS = 100;
 export const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 export const MAX_SPEED_KMH = 200;
+/** Toleransi selisih jam perangkat ke depan; lebih dari ini ditolak. */
+export const CLIENT_TIMESTAMP_FUTURE_TOLERANCE_MS = 5 * 60_000;
+/** Batas umur antrean offline yang masih diterima. */
+export const CLIENT_TIMESTAMP_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
+/** Selisih kecil ke depan tetap disimpan tetapi ditandai suspicious. */
+export const CLIENT_TIMESTAMP_SKEW_FLAG_MS = 2 * 60_000;
+/** Check-out H+1 boleh menutup sesi check-in yang masih terbuka dalam 24 jam. */
+export const OPEN_SESSION_MAX_HOURS = 24;
 /** Foto hanya disajikan lewat endpoint ber-otorisasi, bukan direktori publik. */
 export const ATTENDANCE_PHOTO_URL_PREFIX = "/api/attendance/";
 
@@ -69,6 +77,8 @@ export type RecordAttendanceInput = {
   ip?: string | null;
   userAgent?: string | null;
   idempotencyKey?: string | null;
+  /** Waktu asli saat tap absen di perangkat (sudah/akan divalidasi). */
+  clientCapturedAt?: Date | null;
   now?: Date;
 };
 
@@ -76,6 +86,9 @@ export type AttendanceResult = {
   id: string;
   type: AttendanceType;
   timestampServer: string;
+  /** Waktu penerimaan server (sama dengan timestampServer) untuk audit trail. */
+  serverReceivedAt?: string;
+  clientCapturedAt?: string | null;
   distanceMeters: number;
   accuracyMeters: number;
   isSuspicious: boolean;
@@ -98,6 +111,43 @@ export type AttendanceResult = {
   scheduledEnd?: string | null;
   isWorkday?: boolean | null;
 };
+
+type AttendanceReplayRow = {
+  id: string;
+  type: string;
+  timestampServer: Date;
+  clientCapturedAt: Date | null;
+  distanceMeters: number;
+  accuracyMeters: number;
+  isSuspicious: boolean;
+  photoUrl: string;
+  workMode: string;
+  locationNote: string | null;
+  workDate: Date;
+  outOfRadius: boolean;
+  approvalStatus: string;
+  outOfTownReason: string | null;
+};
+
+function toReplayResult(replay: AttendanceReplayRow): AttendanceResult {
+  return {
+    id: replay.id,
+    type: replay.type as AttendanceType,
+    timestampServer: replay.timestampServer.toISOString(),
+    serverReceivedAt: replay.timestampServer.toISOString(),
+    clientCapturedAt: replay.clientCapturedAt?.toISOString() ?? null,
+    distanceMeters: replay.distanceMeters,
+    accuracyMeters: replay.accuracyMeters,
+    isSuspicious: replay.isSuspicious,
+    photoUrl: replay.photoUrl,
+    workMode: replay.workMode as "OFFICE" | "WFH" | "WFC" | "OUT_OF_TOWN",
+    locationNote: replay.locationNote,
+    workDate: replay.workDate.toISOString().slice(0, 10),
+    outOfRadius: replay.outOfRadius,
+    approvalStatus: replay.approvalStatus as "PENDING" | "APPROVED" | "REJECTED",
+    outOfTownReason: replay.outOfTownReason,
+  };
+}
 
 function assertCoordinate(value: number, label: string, min: number, max: number): void {
   if (!Number.isFinite(value) || value < min || value > max) {
@@ -150,10 +200,10 @@ async function storePhoto(
     throw new HttpError(400, "INVALID_PHOTO", "Foto harus JPEG, PNG, atau WebP");
   }
   const dir = process.env.ATTENDANCE_PHOTO_DIR ?? join(process.cwd(), "storage", "attendance");
-  await mkdir(dir, { recursive: true });
+  await mkdir(dir, { recursive: true, mode: 0o700 });
   // Nama file = id absensi; tipe konten dideteksi dari magic bytes saat dibaca.
   const path = join(dir, attendanceId);
-  await writeFile(path, input.bytes);
+  await writeFile(path, input.bytes, { mode: 0o600 });
   return {
     url: `${ATTENDANCE_PHOTO_URL_PREFIX}${attendanceId}/photo`,
     hash: createHash("sha256").update(input.bytes).digest("hex"),
@@ -194,6 +244,38 @@ export async function recordAttendance(input: RecordAttendanceInput): Promise<At
       "Rencana kerja minimal 1 tugas untuk WFH atau WFC",
     );
   }
+  const now = input.now ?? new Date();
+  let clientCapturedAt: Date | null = null;
+  if (input.clientCapturedAt !== undefined && input.clientCapturedAt !== null) {
+    if (
+      !(input.clientCapturedAt instanceof Date) ||
+      Number.isNaN(input.clientCapturedAt.getTime())
+    ) {
+      throw new HttpError(
+        400,
+        "INVALID_CLIENT_TIMESTAMP",
+        "Waktu absensi dari perangkat tidak valid",
+      );
+    }
+    const skewMs = input.clientCapturedAt.getTime() - now.getTime();
+    if (skewMs > CLIENT_TIMESTAMP_FUTURE_TOLERANCE_MS) {
+      throw new HttpError(
+        400,
+        "INVALID_CLIENT_TIMESTAMP",
+        "Waktu absensi dari perangkat berada di masa depan",
+      );
+    }
+    if (-skewMs > CLIENT_TIMESTAMP_MAX_AGE_MS) {
+      throw new HttpError(
+        400,
+        "CLIENT_TIMESTAMP_TOO_OLD",
+        "Waktu absensi dari perangkat terlalu lama",
+      );
+    }
+    clientCapturedAt = new Date(input.clientCapturedAt.getTime());
+  }
+  const eventTime = clientCapturedAt ?? now;
+  const clientSkewMs = clientCapturedAt ? clientCapturedAt.getTime() - now.getTime() : 0;
   await assertAttendanceDevice({
     ctx: input.ctx,
     identity: input.deviceIdentity ?? null,
@@ -201,7 +283,6 @@ export async function recordAttendance(input: RecordAttendanceInput): Promise<At
     userAgent: input.userAgent ?? null,
   });
 
-  const now = input.now ?? new Date();
   const attendanceId = randomUUID();
   const stored = await storePhoto(input.photo, attendanceId);
   let committed = false;
@@ -225,21 +306,7 @@ export async function recordAttendance(input: RecordAttendanceInput): Promise<At
               "Idempotency-Key sudah dipakai untuk tipe absensi lain",
             );
           }
-          return {
-            id: replay.id,
-            type: replay.type as AttendanceType,
-            timestampServer: replay.timestampServer.toISOString(),
-            distanceMeters: replay.distanceMeters,
-            accuracyMeters: replay.accuracyMeters,
-            isSuspicious: replay.isSuspicious,
-            photoUrl: replay.photoUrl,
-            workMode: replay.workMode as "OFFICE" | "WFH" | "WFC" | "OUT_OF_TOWN",
-            locationNote: replay.locationNote,
-            workDate: replay.workDate.toISOString().slice(0, 10),
-            outOfRadius: replay.outOfRadius,
-            approvalStatus: replay.approvalStatus as "PENDING" | "APPROVED" | "REJECTED",
-            outOfTownReason: replay.outOfTownReason,
-          };
+          return toReplayResult(replay);
         }
       }
       const member = await db.workspaceMember.findFirst({
@@ -262,8 +329,10 @@ export async function recordAttendance(input: RecordAttendanceInput): Promise<At
       const officeTimezone = assignedOffice?.timezone ?? offices[0]?.timezone ?? "UTC";
       // Pola Kerja karyawan adalah sumber utama timezone; fallback ke kantor.
       const timezone = patternAssignment?.workPattern.timezone ?? officeTimezone;
-      const localMinutes = zonedMinutesOfDay(now, timezone);
-      const todayKey = zonedDateKey(now, timezone);
+      // Semua kalkulasi hari/jadwal memakai waktu kejadian asli (client
+      // captured bila ada) agar sinkronisasi offline tidak salah workDate.
+      const localMinutes = zonedMinutesOfDay(eventTime, timezone);
+      const todayKey = zonedDateKey(eventTime, timezone);
       const today = dayKeyToDate(todayKey);
       const yesterday = dayKeyToDate(addDaysToDayKey(todayKey, -1));
       const patternIndex = createWorkPatternRuleIndex(
@@ -278,13 +347,39 @@ export async function recordAttendance(input: RecordAttendanceInput): Promise<At
       );
       const yesterdayRule = workPatternRuleFor(patternIndex, input.ctx.memberId, yesterday);
       // Check-out pagi H+1 tetap milik sesi Pola Kerja yang dimulai H.
-      const workDate =
+      let workDate =
         yesterdayRule &&
         yesterdayRule.isWorkday &&
         isOvernightPattern(yesterdayRule.startTime, yesterdayRule.endTime) &&
         localMinutes < timeToMinutes(yesterdayRule.endTime)
           ? yesterday
           : today;
+      // Fallback lintas hari tanpa Pola Kerja overnight: bila sesi check-in
+      // masih terbuka (<= 24 jam) pada workDate sebelumnya, check-out menutup
+      // sesi itu sehingga workDate tidak terpotong ke hari berikutnya.
+      if (input.type === "CHECK_OUT") {
+        const latestForWorkDate = await db.attendanceLog.findFirst({
+          where: { memberId: input.ctx.memberId, workDate },
+          orderBy: [{ timestampServer: "desc" }, { id: "desc" }],
+        });
+        if (!latestForWorkDate || latestForWorkDate.type !== "CHECK_IN") {
+          const latestOverall = await db.attendanceLog.findFirst({
+            where: { memberId: input.ctx.memberId },
+            orderBy: [{ timestampServer: "desc" }, { id: "desc" }],
+          });
+          if (latestOverall && latestOverall.type === "CHECK_IN") {
+            const latestEvent = latestOverall.clientCapturedAt ?? latestOverall.timestampServer;
+            const elapsed = eventTime.getTime() - latestEvent.getTime();
+            if (
+              elapsed >= 0 &&
+              elapsed <= OPEN_SESSION_MAX_HOURS * 3_600_000 &&
+              latestOverall.workDate.getTime() < workDate.getTime()
+            ) {
+              workDate = latestOverall.workDate;
+            }
+          }
+        }
+      }
 
       const remoteRequest = await db.wfhRequest.findFirst({
         where: {
@@ -419,7 +514,7 @@ export async function recordAttendance(input: RecordAttendanceInput): Promise<At
         scheduleRule?.timezone ?? selectedOffice?.timezone ?? timezone;
       const scheduleEvaluation = evaluateAttendanceSchedule({
         type: input.type,
-        at: now,
+        at: eventTime,
         rule: scheduleRule,
         timezone: scheduleTimezone,
       });
@@ -428,7 +523,7 @@ export async function recordAttendance(input: RecordAttendanceInput): Promise<At
       const endTime = scheduleRule?.endTime ?? selectedOffice?.workEnd;
       const isWorkday = scheduleRule ? scheduleRule.isWorkday : startTime !== undefined;
       if (startTime && endTime && isWorkday) {
-        const localNow = zonedMinutesOfDay(now, scheduleTimezone);
+        const localNow = zonedMinutesOfDay(eventTime, scheduleTimezone);
         const startMinute = timeToMinutes(startTime);
         const endMinuteRaw = timeToMinutes(endTime);
         const endMinute = endMinuteRaw <= startMinute ? endMinuteRaw + 1440 : endMinuteRaw;
@@ -470,8 +565,17 @@ export async function recordAttendance(input: RecordAttendanceInput): Promise<At
       });
       const suspiciousReasons: string[] = [];
       if (input.accuracyMeters < 1) suspiciousReasons.push("accuracy_too_perfect");
+      if (clientCapturedAt) {
+        if (clientSkewMs > CLIENT_TIMESTAMP_SKEW_FLAG_MS) {
+          suspiciousReasons.push("client_timestamp_future");
+        }
+        if (-clientSkewMs > 24 * 3_600_000) {
+          suspiciousReasons.push("delayed_offline_sync");
+        }
+      }
       if (previous) {
-        const elapsedHours = (now.getTime() - previous.timestampServer.getTime()) / 3_600_000;
+        const previousEvent = previous.clientCapturedAt ?? previous.timestampServer;
+        const elapsedHours = (eventTime.getTime() - previousEvent.getTime()) / 3_600_000;
         if (elapsedHours > 0) {
           const speed = haversineMeters(
             previous.latitude,
@@ -512,6 +616,7 @@ export async function recordAttendance(input: RecordAttendanceInput): Promise<At
             workDate,
             type: input.type,
             timestampServer: now,
+            clientCapturedAt,
             latitude: input.latitude,
             longitude: input.longitude,
             accuracyMeters: input.accuracyMeters,
@@ -581,6 +686,11 @@ export async function recordAttendance(input: RecordAttendanceInput): Promise<At
               early_leave_minutes: scheduleEvaluation.earlyLeaveMinutes,
               suspicious_reasons: suspiciousReasons,
               offline_synced: input.deviceInfo?.trim() === "offline-queue",
+              client_captured_at: clientCapturedAt?.toISOString() ?? null,
+              server_received_at: now.toISOString(),
+              client_timestamp_skew_seconds: clientCapturedAt
+                ? Math.round(clientSkewMs / 1000)
+                : null,
             },
             ip: input.ip ?? null,
             userAgent: input.userAgent ?? null,
@@ -592,6 +702,8 @@ export async function recordAttendance(input: RecordAttendanceInput): Promise<At
           id: created.id,
           type: input.type,
           timestampServer: now.toISOString(),
+          serverReceivedAt: now.toISOString(),
+          clientCapturedAt: clientCapturedAt?.toISOString() ?? null,
           distanceMeters: distance,
           accuracyMeters: input.accuracyMeters,
           isSuspicious: suspiciousReasons.length > 0,

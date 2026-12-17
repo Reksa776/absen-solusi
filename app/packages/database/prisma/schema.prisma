@@ -304,6 +304,8 @@ model AttendanceLog {
   workDate             DateTime  @map("work_date") @db.Date
   type                 String    @db.VarChar(20)
   timestampServer      DateTime  @map("timestamp_server") @db.DateTime(3)
+  /// Waktu kejadian asli dari perangkat (tervalidasi); null untuk data lama.
+  clientCapturedAt     DateTime? @map("client_captured_at") @db.DateTime(3)
   latitude             Float     @db.Double
   longitude            Float     @db.Double
   accuracyMeters       Float     @map("accuracy_meters")
