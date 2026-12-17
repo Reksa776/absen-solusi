@@ -19,4 +19,11 @@ class User {
   final String email;
   final String name;
   final String status;
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'email': email,
+    'name': name,
+    'status': status,
+  };
 }

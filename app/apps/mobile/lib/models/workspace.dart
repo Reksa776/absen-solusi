@@ -24,4 +24,12 @@ class Workspace {
   final String slug;
   final String memberId;
   final List<String> roleKeys;
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'slug': slug,
+    'memberId': memberId,
+    'roleKeys': roleKeys,
+  };
 }

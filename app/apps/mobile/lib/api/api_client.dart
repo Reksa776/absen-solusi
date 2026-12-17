@@ -17,6 +17,7 @@ import '../models/in_app_notification.dart';
 import '../models/member_device.dart';
 import '../models/office_location.dart';
 import '../models/offline_attendance.dart';
+import '../models/offline_client_visit.dart';
 import '../models/overtime_schedule.dart';
 import '../models/organization.dart';
 import '../models/profile_photo.dart';
@@ -941,18 +942,26 @@ class ApiClient {
     required double accuracyMeters,
     required Uint8List photoBytes,
     String? notes,
+    String? address,
+    DateTime? clientCapturedAt,
+    String? idempotencyKey,
   }) async {
     final request = http.MultipartRequest(
       'POST',
       Uri.parse('$baseUrl/api/mobile/client-visits/$scheduleId'),
     );
     request.headers.addAll(await _authHeaders());
+    request.headers['idempotency-key'] =
+        idempotencyKey ?? createIdempotencyKey();
     request.fields.addAll({
       'type': type,
       'latitude': '$latitude',
       'longitude': '$longitude',
       'accuracy_meters': '$accuracyMeters',
       if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
+      if (address != null && address.trim().isNotEmpty) 'address': address.trim(),
+      if (clientCapturedAt != null)
+        'client_captured_at': clientCapturedAt.toUtc().toIso8601String(),
     });
     request.files.add(
       http.MultipartFile.fromBytes(
@@ -975,36 +984,105 @@ class ApiClient {
     required double accuracyMeters,
     required Uint8List photoBytes,
     required String photoName,
+    String? clientAddress,
+    DateTime? clientCapturedAt,
+    String? idempotencyKey,
   }) async {
-    final lowerName = photoName.toLowerCase();
-    final contentType = lowerName.endsWith('.png')
-        ? MediaType('image', 'png')
-        : lowerName.endsWith('.webp')
-        ? MediaType('image', 'webp')
-        : MediaType('image', 'jpeg');
     final request = http.MultipartRequest(
       'POST',
       Uri.parse('$baseUrl/api/mobile/client-visits'),
     );
     request.headers.addAll(await _authHeaders());
+    request.headers['idempotency-key'] =
+        idempotencyKey ?? createIdempotencyKey();
     request.fields.addAll({
       'clientName': clientName.trim(),
       'notes': notes.trim(),
       'latitude': '$latitude',
       'longitude': '$longitude',
       'accuracy_meters': '$accuracyMeters',
+      if (clientAddress != null && clientAddress.trim().isNotEmpty)
+        'address': clientAddress.trim(),
+      if (clientCapturedAt != null)
+        'client_captured_at': clientCapturedAt.toUtc().toIso8601String(),
     });
     request.files.add(
       http.MultipartFile.fromBytes(
         'photo',
         photoBytes,
         filename: photoName,
-        contentType: contentType,
+        contentType: _visitPhotoContentType(photoName),
       ),
     );
     final streamed = await _client.send(request);
     final response = await http.Response.fromStream(streamed);
     return ClientVisitLog.fromJson(_decodeObject(response));
+  }
+
+  /// Kirim satu item antrean kunjungan offline (ad-hoc atau jadwal) memakai
+  /// `Idempotency-Key` yang sama seperti saat dibuat agar retry tidak ganda.
+  Future<ClientVisitLog> syncOfflineClientVisit(
+    OfflineClientVisitEntry entry,
+  ) async {
+    final latitude = entry.latitude;
+    final longitude = entry.longitude;
+    if (latitude == null || longitude == null) {
+      throw const ApiException(
+        400,
+        'VISIT_LOCATION_REQUIRED',
+        'Koordinat kunjungan tidak tersedia.',
+      );
+    }
+    final headers = await _authHeaders();
+    headers['idempotency-key'] = entry.idempotencyKey;
+    final uri = entry.isAdHoc
+        ? Uri.parse('$baseUrl/api/mobile/client-visits')
+        : Uri.parse(
+            '$baseUrl/api/mobile/client-visits/${entry.scheduleId ?? ''}',
+          );
+    final request = http.MultipartRequest('POST', uri);
+    request.headers.addAll(headers);
+    request.fields.addAll({
+      'latitude': '$latitude',
+      'longitude': '$longitude',
+      'accuracy_meters': '${entry.accuracyMeters}',
+      'client_captured_at': entry.clientCapturedAt.toUtc().toIso8601String(),
+      if (entry.isAdHoc) ...{
+        'clientName': entry.clientName,
+        'notes': entry.notes,
+      } else ...{
+        'type': entry.visitType ?? 'CHECK_IN',
+        if (entry.notes.trim().isNotEmpty) 'notes': entry.notes.trim(),
+      },
+      if (entry.clientAddress.trim().isNotEmpty)
+        'address': entry.clientAddress.trim(),
+    });
+    if (entry.photoPath.trim().isNotEmpty) {
+      final file = File(entry.photoPath);
+      if (await file.exists()) {
+        final name = entry.photoName.trim().isEmpty
+            ? 'kunjungan.jpg'
+            : entry.photoName;
+        request.files.add(
+          await http.MultipartFile.fromPath(
+            'photo',
+            entry.photoPath,
+            filename: name,
+            contentType: _visitPhotoContentType(name),
+          ),
+        );
+      }
+    }
+    final streamed = await _client.send(request);
+    final response = await http.Response.fromStream(streamed);
+    return ClientVisitLog.fromJson(_decodeObject(response));
+  }
+
+  MediaType _visitPhotoContentType(String filename) {
+    final lowerName = filename.toLowerCase();
+    if (lowerName.endsWith('.png')) return MediaType('image', 'png');
+    if (lowerName.endsWith('.webp')) return MediaType('image', 'webp');
+    return MediaType('image', 'jpeg');
   }
 
   Future<List<WorkProjection>> myWorkProjections() async {

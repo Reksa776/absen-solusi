@@ -1,26 +1,41 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 
 import '../api/api_client.dart';
+import '../core/connection_manager.dart';
 import '../core/root_navigator.dart';
 import '../models/session.dart';
 import '../models/user.dart';
 import '../models/workspace.dart';
 import 'background_sync_service.dart';
+import 'offline_visit_queue.dart';
 import 'push_notification_service.dart';
+import 'session_store.dart';
 
 class AuthService extends ChangeNotifier {
   AuthService({
     required this.api,
+    SessionStore? sessionStore,
+    OfflineClientVisitQueue? visitQueue,
     BackgroundSessionSync? backgroundSync,
     PushSessionSync? pushSync,
     VoidCallback? onSessionCleared,
-  }) : backgroundSync = backgroundSync ?? const NoopBackgroundSessionSync(),
+  }) : sessionStore = sessionStore ?? SessionStore(),
+       visitQueue = visitQueue ?? OfflineClientVisitQueue(),
+       backgroundSync = backgroundSync ?? const NoopBackgroundSessionSync(),
        pushNotifications = pushSync ?? const NoopPushSessionSync(),
        _onSessionCleared = onSessionCleared ?? resetRootNavigator;
 
   final ApiClient api;
+
+  /// Penyimpanan aman profil sesi + verifier kredensial untuk mode offline.
+  final SessionStore sessionStore;
+
+  /// Antrean kunjungan client offline (termasuk dari halaman Login).
+  final OfflineClientVisitQueue visitQueue;
 
   /// Menyalin kredensial ke SharedPreferences polos dan menyalakan
   /// foreground service sinkronisasi selama sesi aktif.
@@ -36,6 +51,8 @@ class AuthService extends ChangeNotifier {
   SessionProfile? _profile;
   bool _loading = false;
   bool _busy = false;
+  bool _offline = false;
+  bool _syncingVisits = false;
   String? _error;
 
   SessionProfile? get profile => _profile;
@@ -44,6 +61,10 @@ class AuthService extends ChangeNotifier {
   bool get isBusy => _busy;
   String? get error => _error;
   bool get isAuthenticated => _profile != null;
+
+  /// True saat sesi dipulihkan/dimasuk dalam mode offline dan belum
+  /// terverifikasi ulang ke server.
+  bool get isOfflineSession => _offline;
 
   Workspace? get activeWorkspace {
     final current = _profile;
@@ -62,48 +83,174 @@ class AuthService extends ChangeNotifier {
       final token = await api.readToken();
       if (token == null || token.isEmpty) {
         _profile = null;
+        _offline = false;
         return false;
       }
-      _profile = await api.me();
-      await _startPushSync();
-      await _startBackgroundSync();
-      return true;
-    } on ApiException catch (error) {
-      if (error.statusCode == 401 || error.statusCode == 403) {
-        await api.clearToken();
+      try {
+        final profile = await api.me();
+        _profile = profile;
+        _offline = false;
+        await sessionStore.saveActive(profile);
+        await _startPushSync();
+        await _startBackgroundSync();
+        unawaited(syncOfflineClientVisits());
+        return true;
+      } on ApiException catch (error) {
+        if (error.statusCode == 401 || error.statusCode == 403) {
+          await api.clearToken();
+          await sessionStore.clearActive();
+          _profile = null;
+          _offline = false;
+          _error = messageForApiError(error);
+          return false;
+        }
+        // Gangguan server selain penolakan sesi: pertahankan sesi lokal.
+        return await _restoreStoredSession(error.message);
+      } catch (error) {
+        if (_isNetworkFailure(error)) {
+          // Timeout / error jaringan / unreachable: jangan paksa logout.
+          return await _restoreStoredSession(null);
+        }
+        _error = 'Tidak dapat memulihkan sesi. Periksa koneksi Anda.';
+        _profile = null;
+        _offline = false;
+        return false;
       }
-      _error = messageForApiError(error);
-      _profile = null;
-      return false;
-    } catch (_) {
-      _error = 'Tidak dapat memulihkan sesi. Periksa koneksi Anda.';
-      _profile = null;
-      return false;
     } finally {
       _loading = false;
       notifyListeners();
     }
   }
 
+  Future<bool> _restoreStoredSession(String? errorMessage) async {
+    final stored = await sessionStore.readActive();
+    if (stored == null) {
+      _profile = null;
+      _offline = false;
+      _error = errorMessage;
+      return false;
+    }
+    _profile = stored;
+    _offline = true;
+    _error = null;
+    return true;
+  }
+
   Future<bool> login(String email, String password) async {
     _busy = true;
     _error = null;
     notifyListeners();
+    final trimmed = email.trim();
     try {
-      final result = await api.login(email.trim(), password);
+      final result = await api.login(trimmed, password);
       _profile = result;
+      _offline = false;
+      await sessionStore.saveAccount(profile: result, password: password);
       await _startPushSync();
       await _startBackgroundSync();
+      unawaited(syncOfflineClientVisits());
       return true;
     } on ApiException catch (error) {
+      // Server sedang bermasalah (5xx/timeout gateway): coba login offline.
+      if (error.statusCode >= 500 || error.statusCode == 408) {
+        await _loginOffline(trimmed, password);
+        return isAuthenticated;
+      }
       _error = messageForApiError(error);
       return false;
-    } catch (_) {
+    } catch (error) {
+      if (_isNetworkFailure(error)) {
+        await _loginOffline(trimmed, password);
+        return isAuthenticated;
+      }
       _error = 'Tidak dapat terhubung ke server. Periksa koneksi Anda.';
       return false;
     } finally {
       _busy = false;
       notifyListeners();
+    }
+  }
+
+  /// Login offline hanya untuk akun yang pernah login di perangkat ini dan
+  /// password-nya cocok dengan verifier lokal. Password asli tidak disimpan.
+  Future<void> _loginOffline(String email, String password) async {
+    final hasAccount = await sessionStore.hasAccount(email);
+    if (!hasAccount) {
+      _error = 'Login pertama kali membutuhkan koneksi ke server.';
+      return;
+    }
+    final verified = await sessionStore.verifyCredential(
+      email: email,
+      password: password,
+    );
+    if (!verified) {
+      _error = 'Email atau password salah.';
+      return;
+    }
+    final stored = await sessionStore.readAccount(email);
+    if (stored == null) {
+      _error = 'Sesi offline untuk akun ini tidak tersedia.';
+      return;
+    }
+    _profile = stored;
+    _offline = true;
+    _error = null;
+  }
+
+  /// Verifikasi ulang sesi ke server. Kegagalan jaringan tidak menghapus sesi;
+  /// hanya respons 401/403 yang mengakhiri sesi lokal.
+  Future<void> refreshSession() async {
+    if (!isAuthenticated || _busy) return;
+    try {
+      final profile = await api.me();
+      final wasOffline = _offline;
+      _profile = profile;
+      _offline = false;
+      _error = null;
+      await sessionStore.saveActive(profile);
+      if (wasOffline) {
+        await _startPushSync();
+        await _startBackgroundSync();
+      }
+      notifyListeners();
+      unawaited(syncOfflineClientVisits());
+    } on ApiException catch (error) {
+      if (error.statusCode == 401 || error.statusCode == 403) {
+        await api.clearToken();
+        await sessionStore.clearActive();
+        _profile = null;
+        _offline = false;
+        _error = messageForApiError(error);
+        notifyListeners();
+      }
+    } catch (error) {
+      if (_isNetworkFailure(error) && !_offline) {
+        _offline = true;
+        notifyListeners();
+      }
+    }
+  }
+
+  /// Sinkronkan antrean kunjungan offline secara FIFO. Tanpa sesi aktif,
+  /// item dibiarkan PENDING (menunggu login) dan tidak dianggap gagal.
+  Future<int> syncOfflineClientVisits({bool retryFailed = false}) async {
+    if (!isAuthenticated || _syncingVisits) return 0;
+    final pending = await visitQueue.pending();
+    final failed = retryFailed ? await visitQueue.failed() : const [];
+    if (pending.isEmpty && failed.isEmpty) return 0;
+    _syncingVisits = true;
+    try {
+      final synced = await visitQueue.sync(
+        (entry) => api.syncOfflineClientVisit(entry),
+        retryFailed: retryFailed,
+        isPermanentFailure: isPermanentSyncError,
+      );
+      if (synced > 0) notifyListeners();
+      return synced;
+    } catch (_) {
+      return 0;
+    } finally {
+      _syncingVisits = false;
     }
   }
 
@@ -151,12 +298,18 @@ class AuthService extends ChangeNotifier {
     // 1) Putus sesi lokal secara atomik: state memori, storage, dan sinkron
     //    latar. Semua langkah ini lokal sehingga tidak menunggu jaringan.
     _profile = null;
+    _offline = false;
     _error = null;
     _busy = false;
     try {
       await api.clearToken();
     } catch (error) {
       debugPrint('Penyimpanan token tidak dapat dibersihkan: $error');
+    }
+    try {
+      await sessionStore.clearActive();
+    } catch (error) {
+      debugPrint('Sesi lokal tidak dapat dibersihkan: $error');
     }
     try {
       await backgroundSync.stop();
@@ -218,6 +371,16 @@ class AuthService extends ChangeNotifier {
       debugPrint('Sinkronisasi latar gagal dimulai: $error');
     }
   }
+}
+
+bool _isNetworkFailure(Object error) {
+  return error is ConnectionUnavailableException ||
+      error is SocketException ||
+      error is HandshakeException ||
+      error is TlsException ||
+      error is TimeoutException ||
+      error is HttpException ||
+      error is http.ClientException;
 }
 
 String messageForApiError(ApiException error) {

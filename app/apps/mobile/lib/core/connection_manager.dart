@@ -8,6 +8,8 @@ import 'app_config.dart';
 
 enum ConnectionRoute { public, local, offline }
 
+bool _isSuccessStatus(int statusCode) => statusCode == 200 || statusCode == 201;
+
 class EndpointTarget {
   const EndpointTarget({required this.route, required this.baseUrl});
 
@@ -123,7 +125,10 @@ class ConnectionManager extends ChangeNotifier {
             headers: const {'accept': 'application/json', 'connection': 'close'},
           )
           .timeout(probeTimeout);
-      if (response.statusCode >= 200 && response.statusCode < 400) return true;
+      final reachable = target.route == ConnectionRoute.public
+          ? _isSuccessStatus(response.statusCode)
+          : response.statusCode >= 200 && response.statusCode < 400;
+      if (reachable) return true;
       _lastError = '${target.label}: HTTP ${response.statusCode}';
       return false;
     } catch (error) {
@@ -168,7 +173,8 @@ class ConnectionUnavailableException implements Exception {
 }
 
 /// Klien HTTP yang mencoba endpoint aktif lalu failover ke endpoint lain
-/// (Publik -> Lokal Kantor) saat gagal jaringan/timeout/5xx gateway.
+/// (Publik -> Lokal Kantor) saat gagal jaringan/timeout/TLS atau respons
+/// Publik berstatus selain 200/201.
 class RoutingHttpClient extends http.BaseClient {
   RoutingHttpClient({required http.Client inner, required this.connection}) {
     _inner = inner;
@@ -177,9 +183,10 @@ class RoutingHttpClient extends http.BaseClient {
   late final http.Client _inner;
   final ConnectionManager connection;
 
-  bool _isNetworkError(Object error) {
+  static bool _isNetworkError(Object error) {
     return error is SocketException ||
         error is HandshakeException ||
+        error is TlsException ||
         error is TimeoutException ||
         error is HttpException ||
         error is http.ClientException;
@@ -241,9 +248,16 @@ class RoutingHttpClient extends http.BaseClient {
       cloned.bodyBytes = bodyBytes;
       try {
         final response = await _inner.send(cloned).timeout(timeout);
-        if ([502, 503, 504].contains(response.statusCode) &&
-            index < candidates.length - 1) {
-          await response.stream.drain<void>();
+        final retryOnStatus =
+            target.route == ConnectionRoute.public &&
+            !_isSuccessStatus(response.statusCode) &&
+            index < candidates.length - 1;
+        if (retryOnStatus) {
+          try {
+            await response.stream.drain<void>();
+          } catch (_) {
+            // Abaikan kegagalan membaca body; endpoint berikutnya tetap dicoba.
+          }
           lastError = ConnectionUnavailableException(
             '${target.label}: HTTP ${response.statusCode}',
           );
@@ -270,6 +284,7 @@ class RoutingHttpClient extends http.BaseClient {
     connection.markOffline(message);
     if (lastError is SocketException ||
         lastError is HandshakeException ||
+        lastError is TlsException ||
         lastError is TimeoutException ||
         lastError is HttpException ||
         lastError is http.ClientException) {

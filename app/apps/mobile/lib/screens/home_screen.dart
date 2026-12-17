@@ -165,6 +165,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (_pendingOffline > 0 && !_syncingOffline) {
         unawaited(_syncOffline(showMessage: false));
       }
+      unawaited(widget.auth.syncOfflineClientVisits());
     });
     unawaited(
       PushRegistrar.register(
@@ -201,6 +202,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       await _syncOffline(showMessage: false);
     }
     if (mounted && !_submitting) await _load(silent: true);
+    unawaited(widget.auth.syncOfflineClientVisits());
   }
 
   void _onConnectionChanged() {
@@ -689,8 +691,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       );
       await _load();
     } on ApiException catch (error) {
-      if (!mounted) return;
-      setState(() => _error = messageForApiError(error));
+      // Gangguan server sementara (5xx/408) atau kedua endpoint gagal tetap
+      // disimpan ke antrean offline; penolakan validasi tetap ditampilkan.
+      if (error.statusCode >= 500 || error.statusCode == 408) {
+        await _saveOffline(action, gps, photo, deviceInfo, capturedAt);
+      } else if (!mounted) {
+        return;
+      } else {
+        setState(() => _error = messageForApiError(error));
+      }
     } catch (_) {
       await _saveOffline(action, gps, photo, deviceInfo, capturedAt);
     } finally {
@@ -1329,6 +1338,33 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             Align(
               alignment: Alignment.centerLeft,
               child: _connectionBadge(widget.auth.api.connection!),
+            ),
+          ],
+          if (widget.auth.isOfflineSession) ...[
+            const SizedBox(height: 6),
+            Container(
+              key: const Key('offline-session-badge'),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: AppColors.yellowSoft,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: AppColors.yellowLine),
+              ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.cloud_off, size: 11, color: AppColors.yellowInk),
+                  SizedBox(width: 4),
+                  Text(
+                    'Sesi offline · sinkron otomatis saat terhubung',
+                    style: TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.yellowInk,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ],

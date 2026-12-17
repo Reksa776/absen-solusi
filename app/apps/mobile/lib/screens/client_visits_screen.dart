@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_map/flutter_map.dart';
@@ -9,8 +10,11 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../api/api_client.dart';
 import '../models/client_visit.dart';
+import '../models/offline_client_visit.dart';
 import '../services/auth_service.dart';
 import '../services/location_service.dart';
+import '../services/offline_attendance_queue.dart' show createIdempotencyKey;
+import '../services/offline_photo_storage.dart';
 import '../theme/app_theme.dart';
 import 'proof_camera_screen.dart';
 
@@ -20,27 +24,35 @@ class ClientVisitsScreen extends StatefulWidget {
     required this.auth,
     this.locationService,
     this.tileProvider,
+    this.offlineVisitDirectory,
   });
 
   final AuthService auth;
   final LocationService? locationService;
   final TileProvider? tileProvider;
+  final Future<Directory> Function()? offlineVisitDirectory;
 
   @override
   State<ClientVisitsScreen> createState() => _ClientVisitsScreenState();
 }
 
-class _ClientVisitsScreenState extends State<ClientVisitsScreen> {
+class _ClientVisitsScreenState extends State<ClientVisitsScreen>
+    with WidgetsBindingObserver {
   late final LocationService _location;
   final MapController _mapController = MapController();
   bool _mapReady = false;
   final ImagePicker _picker = ImagePicker();
   final TextEditingController _clientNameController = TextEditingController();
+  final TextEditingController _adhocAddressController = TextEditingController();
   final TextEditingController _notesController = TextEditingController();
   ClientVisitDay? _day;
   bool _loading = true;
   String? _error;
   String? _busyScheduleId;
+  int _visitPending = 0;
+  int _visitFailed = 0;
+  String? _visitFailedReason;
+  bool _syncingVisits = false;
   GpsReading? _adhocLocation;
   String? _adhocLocationError;
   bool _locating = false;
@@ -51,16 +63,84 @@ class _ClientVisitsScreenState extends State<ClientVisitsScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _location = widget.locationService ?? LocationService();
+    widget.auth.addListener(_onAuthChanged);
+    widget.auth.api.connection?.addListener(_onConnectionChanged);
+    unawaited(_refreshVisitQueue().then((_) => _syncVisits()));
     _load();
     _refreshAdhocLocation();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    widget.auth.removeListener(_onAuthChanged);
+    widget.auth.api.connection?.removeListener(_onConnectionChanged);
     _clientNameController.dispose();
+    _adhocAddressController.dispose();
     _notesController.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    unawaited(_refreshVisitQueue());
+    unawaited(_syncVisits());
+    unawaited(_load());
+  }
+
+  void _onAuthChanged() {
+    unawaited(_refreshVisitQueue());
+  }
+
+  void _onConnectionChanged() {
+    if (!mounted) return;
+    final connection = widget.auth.api.connection;
+    if (connection == null || connection.isOffline) return;
+    unawaited(_syncVisits());
+  }
+
+  Future<void> _refreshVisitQueue() async {
+    final all = await widget.auth.visitQueue.all();
+    if (!mounted) return;
+    final pending = all.where((entry) => !entry.isFailed).toList(growable: false);
+    final failed = all.where((entry) => entry.isFailed).toList(growable: false);
+    setState(() {
+      _visitPending = pending.length;
+      _visitFailed = failed.length;
+      _visitFailedReason = failed.isEmpty ? null : failed.last.lastError;
+    });
+  }
+
+  Future<void> _syncVisits({bool retryFailed = false}) async {
+    if (_syncingVisits) return;
+    final pending = await widget.auth.visitQueue.pending();
+    final failed = retryFailed ? await widget.auth.visitQueue.failed() : const [];
+    if (pending.isEmpty && failed.isEmpty) {
+      await _refreshVisitQueue();
+      return;
+    }
+    if (!widget.auth.isAuthenticated) {
+      await _refreshVisitQueue();
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _syncingVisits = true);
+    try {
+      final synced = await widget.auth.syncOfflineClientVisits(
+        retryFailed: retryFailed,
+      );
+      await _refreshVisitQueue();
+      if (!mounted) return;
+      if (synced > 0) {
+        _showMessage('$synced kunjungan offline berhasil disinkronkan.');
+        await _load();
+      }
+    } finally {
+      if (mounted) setState(() => _syncingVisits = false);
+    }
   }
 
   Future<void> _refreshAdhocLocation() async {
@@ -157,19 +237,25 @@ class _ClientVisitsScreenState extends State<ClientVisitsScreen> {
       _showMessage('Ambil foto atau pilih gambar bukti kunjungan.');
       return;
     }
+    final capturedAt = DateTime.now().toUtc();
+    final idempotencyKey = createIdempotencyKey();
     setState(() => _savingAdhoc = true);
     try {
       await widget.auth.api.recordAdHocClientVisit(
         clientName: _clientNameController.text,
         notes: _notesController.text,
+        clientAddress: _adhocAddressController.text,
         latitude: location.latitude,
         longitude: location.longitude,
         accuracyMeters: location.accuracyMeters,
         photoBytes: _adhocPhoto!,
         photoName: _adhocPhotoName,
+        clientCapturedAt: capturedAt,
+        idempotencyKey: idempotencyKey,
       );
       if (!mounted) return;
       _clientNameController.clear();
+      _adhocAddressController.clear();
       _notesController.clear();
       setState(() {
         _adhocPhoto = null;
@@ -178,14 +264,138 @@ class _ClientVisitsScreenState extends State<ClientVisitsScreen> {
       _showMessage('Kunjungan client berhasil disimpan.');
       await _refreshAdhocLocation();
     } on ApiException catch (error) {
-      if (!mounted) return;
-      _showMessage(messageForApiError(error));
+      // Server sementara gagal (5xx/408): simpan ke antrean offline.
+      if (error.statusCode >= 500 || error.statusCode == 408) {
+        await _saveAdhocOffline(location, capturedAt, idempotencyKey);
+      } else if (mounted) {
+        _showMessage(messageForApiError(error));
+      }
     } catch (_) {
-      if (!mounted) return;
-      _showMessage('Kunjungan gagal disimpan. Coba lagi.');
+      await _saveAdhocOffline(location, capturedAt, idempotencyKey);
     } finally {
       if (mounted) setState(() => _savingAdhoc = false);
     }
+  }
+
+  Future<void> _saveAdhocOffline(
+    GpsReading location,
+    DateTime capturedAt,
+    String idempotencyKey,
+  ) async {
+    final error = await _queueVisit(
+      kind: 'AD_HOC',
+      clientName: _clientNameController.text.trim(),
+      clientAddress: _adhocAddressController.text.trim(),
+      notes: _notesController.text.trim(),
+      location: location,
+      photo: _adhocPhoto,
+      photoName: _adhocPhotoName,
+      capturedAt: capturedAt,
+      idempotencyKey: idempotencyKey,
+    );
+    if (!mounted) return;
+    if (error != null) {
+      _showMessage(error);
+      return;
+    }
+    _clientNameController.clear();
+    _adhocAddressController.clear();
+    _notesController.clear();
+    setState(() {
+      _adhocPhoto = null;
+      _adhocPhotoName = 'kunjungan.jpg';
+    });
+    _showMessage(
+      'Tidak ada koneksi. Kunjungan disimpan lokal dan akan disinkronkan otomatis.',
+    );
+    unawaited(_refreshAdhocLocation());
+    unawaited(_syncVisits());
+  }
+
+  Future<void> _queueScheduledOffline(
+    ClientVisitSchedule schedule,
+    String type,
+    GpsReading location,
+    Uint8List photo,
+    String notes,
+    DateTime capturedAt,
+    String idempotencyKey,
+  ) async {
+    final error = await _queueVisit(
+      kind: 'SCHEDULED',
+      scheduleId: schedule.id,
+      visitType: type,
+      clientName: schedule.clientName,
+      clientAddress: schedule.clientAddress ?? '',
+      notes: notes,
+      location: location,
+      photo: photo,
+      photoName: 'kunjungan.jpg',
+      capturedAt: capturedAt,
+      idempotencyKey: idempotencyKey,
+    );
+    if (!mounted) return;
+    if (error != null) {
+      _showMessage(error);
+      return;
+    }
+    _showMessage(
+      'Tidak ada koneksi. Kunjungan disimpan lokal dan akan disinkronkan otomatis.',
+    );
+    unawaited(_syncVisits());
+  }
+
+  Future<String?> _queueVisit({
+    required String kind,
+    String? scheduleId,
+    String? visitType,
+    required String clientName,
+    required String clientAddress,
+    required String notes,
+    required GpsReading? location,
+    required Uint8List? photo,
+    required String photoName,
+    required DateTime capturedAt,
+    required String idempotencyKey,
+  }) async {
+    try {
+      var photoPath = '';
+      if (photo != null) {
+        final directory = await (widget.offlineVisitDirectory ??
+            offlineClientVisitPhotoDirectory)();
+        await directory.create(recursive: true);
+        photoPath = '${directory.path}/$idempotencyKey${_photoExtension(photoName)}';
+        await File(photoPath).writeAsBytes(photo, flush: true);
+      }
+      await widget.auth.visitQueue.add(
+        OfflineClientVisitEntry(
+          idempotencyKey: idempotencyKey,
+          kind: kind,
+          scheduleId: scheduleId,
+          visitType: visitType,
+          clientName: clientName,
+          clientAddress: clientAddress,
+          notes: notes,
+          latitude: location?.latitude,
+          longitude: location?.longitude,
+          accuracyMeters: location?.accuracyMeters ?? 0,
+          photoPath: photoPath,
+          photoName: photoName,
+          clientCapturedAt: capturedAt,
+        ),
+      );
+      await _refreshVisitQueue();
+      return null;
+    } catch (_) {
+      return 'Kunjungan gagal dikirim dan tidak dapat disimpan offline.';
+    }
+  }
+
+  String _photoExtension(String filename) {
+    final lower = filename.toLowerCase();
+    if (lower.endsWith('.png')) return '.png';
+    if (lower.endsWith('.webp')) return '.webp';
+    return '.jpg';
   }
 
   void _showMessage(String message) {
@@ -232,26 +442,58 @@ class _ClientVisitsScreenState extends State<ClientVisitsScreen> {
       if (photo == null) return;
       final notes = await _askNotes(type);
       if (notes == null) return;
-      await widget.auth.api.recordClientVisit(
-        scheduleId: schedule.id,
-        type: type,
-        latitude: reading.latitude,
-        longitude: reading.longitude,
-        accuracyMeters: reading.accuracyMeters,
-        photoBytes: photo,
-        notes: notes,
-      );
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            type == 'CHECK_IN'
-                ? 'Check-in kunjungan tercatat.'
-                : 'Check-out kunjungan tercatat.',
+      final capturedAt = DateTime.now().toUtc();
+      final idempotencyKey = createIdempotencyKey();
+      try {
+        await widget.auth.api.recordClientVisit(
+          scheduleId: schedule.id,
+          type: type,
+          latitude: reading.latitude,
+          longitude: reading.longitude,
+          accuracyMeters: reading.accuracyMeters,
+          photoBytes: photo,
+          notes: notes,
+          address: schedule.clientAddress,
+          clientCapturedAt: capturedAt,
+          idempotencyKey: idempotencyKey,
+        );
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              type == 'CHECK_IN'
+                  ? 'Check-in kunjungan tercatat.'
+                  : 'Check-out kunjungan tercatat.',
+            ),
           ),
-        ),
-      );
-      await _load();
+        );
+        await _load();
+      } on ApiException catch (error) {
+        if (error.statusCode >= 500 || error.statusCode == 408) {
+          await _queueScheduledOffline(
+            schedule,
+            type,
+            reading,
+            photo,
+            notes,
+            capturedAt,
+            idempotencyKey,
+          );
+        } else if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text(messageForApiError(error))));
+        }
+      } catch (_) {
+        await _queueScheduledOffline(
+          schedule,
+          type,
+          reading,
+          photo,
+          notes,
+          capturedAt,
+          idempotencyKey,
+        );
+      }
     } on LocationUnavailableException catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -264,15 +506,6 @@ class _ClientVisitsScreenState extends State<ClientVisitsScreen> {
                 )
               : null,
         ),
-      );
-    } on ApiException catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(messageForApiError(error))));
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Kunjungan gagal dicatat. Coba lagi.')),
       );
     } finally {
       if (mounted) setState(() => _busyScheduleId = null);
@@ -323,7 +556,10 @@ class _ClientVisitsScreenState extends State<ClientVisitsScreen> {
       ),
       body: RefreshIndicator(
         color: AppColors.green,
-        onRefresh: _load,
+        onRefresh: () async {
+          await _load();
+          await _syncVisits(retryFailed: true);
+        },
         child: _body(),
       ),
     );
@@ -331,67 +567,126 @@ class _ClientVisitsScreenState extends State<ClientVisitsScreen> {
 
   Widget _body() {
     if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_error != null) {
-      return ListView(
-        padding: const EdgeInsets.all(24),
-        children: [
+    final day = _day;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+      children: [
+        if (_visitPending > 0 || _visitFailed > 0) ...[
+          _visitQueueBanner(),
+          const SizedBox(height: 12),
+        ],
+        _adhocForm(),
+        const SizedBox(height: 18),
+        if (_error != null) ...[
           Text(
             _error!,
             key: const Key('client-visits-error'),
             textAlign: TextAlign.center,
             style: const TextStyle(fontSize: 12.5, color: AppColors.muted),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
           OutlinedButton(onPressed: _load, child: const Text('Coba lagi')),
+          const SizedBox(height: 14),
         ],
-      );
-    }
-    final day = _day;
-    if (day == null) return const SizedBox.shrink();
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
-      children: [
-        _adhocForm(),
-        const SizedBox(height: 18),
-        const Text(
-          'Jadwal hari ini',
-          style: TextStyle(
-            fontSize: 20,
-            fontWeight: FontWeight.w800,
-            letterSpacing: -0.4,
-            color: AppColors.ink,
-          ),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          '${day.date} • check-in dan check-out memakai GPS serta foto bukti.',
-          style: const TextStyle(fontSize: 12, color: AppColors.muted),
-        ),
-        const SizedBox(height: 14),
-        if (day.schedules.isEmpty)
-          _empty('Tidak ada jadwal kunjungan hari ini.')
-        else
-          for (final schedule in day.schedules) ...[
-            _scheduleCard(schedule),
-            const SizedBox(height: 10),
-          ],
-        if (day.history.isNotEmpty) ...[
-          const SizedBox(height: 12),
+        if (day != null) ...[
           const Text(
-            'Riwayat kunjungan',
+            'Jadwal hari ini',
             style: TextStyle(
-              fontSize: 15,
+              fontSize: 20,
               fontWeight: FontWeight.w800,
+              letterSpacing: -0.4,
               color: AppColors.ink,
             ),
           ),
-          const SizedBox(height: 8),
-          for (final schedule in day.history) ...[
-            _historyCard(schedule),
+          const SizedBox(height: 2),
+          Text(
+            '${day.date} • check-in dan check-out memakai GPS serta foto bukti.',
+            style: const TextStyle(fontSize: 12, color: AppColors.muted),
+          ),
+          const SizedBox(height: 14),
+          if (day.schedules.isEmpty)
+            _empty('Tidak ada jadwal kunjungan hari ini.')
+          else
+            for (final schedule in day.schedules) ...[
+              _scheduleCard(schedule),
+              const SizedBox(height: 10),
+            ],
+          if (day.history.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            const Text(
+              'Riwayat kunjungan',
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+                color: AppColors.ink,
+              ),
+            ),
             const SizedBox(height: 8),
+            for (final schedule in day.history) ...[
+              _historyCard(schedule),
+              const SizedBox(height: 8),
+            ],
           ],
         ],
       ],
+    );
+  }
+
+  Widget _visitQueueBanner() {
+    final total = _visitPending + _visitFailed;
+    return Container(
+      key: const Key('visit-offline-banner'),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.yellowSoft,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.yellowLine),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.cloud_upload_outlined,
+                size: 16,
+                color: AppColors.yellowInk,
+              ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  '$total kunjungan tersimpan lokal dan akan dikirim otomatis saat terhubung ke server.',
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    height: 1.4,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.yellowInk,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (_visitFailed > 0 && _visitFailedReason != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, left: 23),
+              child: Text(
+                'Gagal: $_visitFailedReason',
+                style: const TextStyle(fontSize: 10.5, color: AppColors.danger),
+              ),
+            ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              key: const Key('visit-sync-now'),
+              onPressed: _syncingVisits
+                  ? null
+                  : () => unawaited(_syncVisits(retryFailed: true)),
+              icon: const Icon(Icons.sync, size: 15),
+              label: Text(_syncingVisits ? 'Menyinkronkan…' : 'Sinkronkan sekarang'),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -447,6 +742,18 @@ class _ClientVisitsScreenState extends State<ClientVisitsScreen> {
             decoration: const InputDecoration(
               labelText: 'Nama client / instansi',
               hintText: 'Contoh: PT Nusantara Jaya',
+              counterText: '',
+            ),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            key: const Key('adhoc-client-address'),
+            controller: _adhocAddressController,
+            textInputAction: TextInputAction.next,
+            maxLength: 500,
+            decoration: const InputDecoration(
+              labelText: 'Alamat client',
+              hintText: 'Alamat lokasi kunjungan (opsional)',
               counterText: '',
             ),
           ),

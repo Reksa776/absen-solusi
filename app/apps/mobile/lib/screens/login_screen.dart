@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
 import '../services/auth_service.dart';
+import '../services/location_service.dart';
 import '../services/permission_onboarding_service.dart';
 import '../theme/app_theme.dart';
+import 'offline_visit_form_screen.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({
@@ -12,11 +15,15 @@ class LoginScreen extends StatefulWidget {
     required this.auth,
     required this.onLoggedIn,
     this.permissionService = const PermissionOnboardingService(),
+    this.visitLocationService,
+    this.visitOfflineDirectory,
   });
 
   final AuthService auth;
   final VoidCallback onLoggedIn;
   final PermissionOnboardingService permissionService;
+  final LocationService? visitLocationService;
+  final Future<Directory> Function()? visitOfflineDirectory;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -27,10 +34,14 @@ class _LoginScreenState extends State<LoginScreen> {
   final _email = TextEditingController();
   final _password = TextEditingController();
   bool _obscure = true;
+  int _visitPending = 0;
+  int _visitFailed = 0;
 
   @override
   void initState() {
     super.initState();
+    widget.auth.addListener(_onAuthChanged);
+    unawaited(_refreshVisitQueue());
     // Login tampil lebih dulu; dialog izin OS diminta langsung setelah frame
     // pertama tanpa halaman onboarding kustom.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -40,9 +51,49 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   void dispose() {
+    widget.auth.removeListener(_onAuthChanged);
     _email.dispose();
     _password.dispose();
     super.dispose();
+  }
+
+  void _onAuthChanged() {
+    unawaited(_refreshVisitQueue());
+  }
+
+  Future<void> _refreshVisitQueue() async {
+    final all = await widget.auth.visitQueue.all();
+    if (!mounted) return;
+    final pending = all.where((entry) => !entry.isFailed).length;
+    final failed = all.where((entry) => entry.isFailed).length;
+    if (pending != _visitPending || failed != _visitFailed) {
+      setState(() {
+        _visitPending = pending;
+        _visitFailed = failed;
+      });
+    }
+  }
+
+  Future<void> _openOfflineVisit() async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => OfflineVisitFormScreen(
+          auth: widget.auth,
+          locationService: widget.visitLocationService,
+          offlineDirectory: widget.visitOfflineDirectory,
+        ),
+      ),
+    );
+    await _refreshVisitQueue();
+    if (saved == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Kunjungan tersimpan lokal dan akan dikirim otomatis setelah login dan terhubung ke server.',
+          ),
+        ),
+      );
+    }
   }
 
   Future<void> _submit() async {
@@ -204,6 +255,59 @@ class _LoginScreenState extends State<LoginScreen> {
                                             ),
                                       label: const Text('Masuk'),
                                     ),
+                                    const SizedBox(height: 12),
+                                    OutlinedButton.icon(
+                                      key: const Key('login-offline-visit'),
+                                      onPressed: widget.auth.isBusy
+                                          ? null
+                                          : _openOfflineVisit,
+                                      icon: const Icon(
+                                        Icons.add_location_alt_outlined,
+                                        size: 19,
+                                      ),
+                                      label: const Text(
+                                        'Input Kunjungan (Offline)',
+                                      ),
+                                    ),
+                                    if (_visitPending > 0 ||
+                                        _visitFailed > 0) ...[
+                                      const SizedBox(height: 10),
+                                      Container(
+                                        key: const Key(
+                                          'login-visit-queue-status',
+                                        ),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                          vertical: 9,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: AppColors.yellowSoft,
+                                          borderRadius: BorderRadius.circular(
+                                            8,
+                                          ),
+                                          border: Border.all(
+                                            color: AppColors.yellowLine,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          _visitFailed > 0
+                                              ? '$_visitPending kunjungan tertunda dan '
+                                                    '$_visitFailed gagal. Data tersimpan '
+                                                    'lokal dan dikirim otomatis saat '
+                                                    'terhubung.'
+                                              : '$_visitPending kunjungan tertunda '
+                                                    'tersimpan lokal. Akan dikirim '
+                                                    'otomatis setelah login dan '
+                                                    'terhubung ke server.',
+                                          style: const TextStyle(
+                                            fontSize: 11.5,
+                                            height: 1.4,
+                                            fontWeight: FontWeight.w600,
+                                            color: AppColors.yellowInk,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                     const SizedBox(height: 20),
                                     Row(
                                       children: [

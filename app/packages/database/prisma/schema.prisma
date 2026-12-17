@@ -1001,6 +1001,8 @@ model ClientVisitLog {
   memberId           String    @map("member_id") @db.Char(36)
   type               String    @db.VarChar(20)
   timestampServer    DateTime  @map("timestamp_server") @db.DateTime(3)
+  clientCapturedAt   DateTime? @map("client_captured_at") @db.DateTime(3)
+  idempotencyKey     String?   @map("idempotency_key") @db.VarChar(128)
   latitude           Float     @db.Double
   longitude          Float     @db.Double
   accuracyMeters     Float     @map("accuracy_meters")
@@ -1027,6 +1029,7 @@ model ClientVisitLog {
 
   @@unique([tenantId, id])
   @@unique([tenantId, scheduleId, type])
+  @@unique([tenantId, memberId, idempotencyKey])
   @@index([tenantId, memberId, timestampServer])
   @@index([tenantId, clientId, timestampServer])
   @@index([tenantId, clientName])

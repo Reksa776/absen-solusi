@@ -9,3 +9,9 @@ Future<Directory> offlineAttendancePhotoDirectory() async {
   final base = await getApplicationSupportDirectory();
   return Directory('${base.path}/attendance_offline');
 }
+
+/// Direktori persisten privat aplikasi untuk foto kunjungan client offline.
+Future<Directory> offlineClientVisitPhotoDirectory() async {
+  final base = await getApplicationSupportDirectory();
+  return Directory('${base.path}/client_visits_offline');
+}

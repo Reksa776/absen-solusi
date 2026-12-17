@@ -189,6 +189,46 @@ function text(
   return result;
 }
 
+function visitIdempotencyKey(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") {
+    throw new HttpError(400, "INVALID_IDEMPOTENCY_KEY", "Idempotency-Key tidak valid");
+  }
+  const key = value.trim();
+  if (!key) return null;
+  if (!/^[A-Za-z0-9._:-]{8,128}$/.test(key)) {
+    throw new HttpError(400, "INVALID_IDEMPOTENCY_KEY", "Idempotency-Key tidak valid");
+  }
+  return key;
+}
+
+function visitCapturedAt(value: Date | null | undefined, now: Date): Date | null {
+  if (!value) return null;
+  if (Number.isNaN(value.getTime())) {
+    throw new HttpError(400, "INVALID_CLIENT_TIMESTAMP", "Format client_captured_at tidak valid");
+  }
+  if (value.getTime() - now.getTime() > 5 * 60_000) {
+    throw new HttpError(
+      400,
+      "INVALID_CLIENT_TIMESTAMP",
+      "Waktu kunjungan dari perangkat berada di masa depan",
+    );
+  }
+  return new Date(value.getTime());
+}
+
+function isIdempotencyTarget(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  if ((error as { code?: unknown }).code !== "P2002") return false;
+  const target = (error as { meta?: { target?: unknown } }).meta?.target;
+  const label = Array.isArray(target)
+    ? target.map(String).join(",")
+    : typeof target === "string"
+      ? target
+      : "";
+  return label.toLowerCase().includes("idempotency");
+}
+
 function coordinate(value: unknown, label: string, min: number, max: number): number {
   const number = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
   if (typeof number !== "number" || !Number.isFinite(number) || number < min || number > max) {
@@ -776,6 +816,9 @@ export async function recordClientVisit(input: {
   longitude: unknown;
   accuracyMeters: unknown;
   notes?: unknown;
+  address?: unknown;
+  clientCapturedAt?: Date | null;
+  idempotencyKey?: string | null;
   photo?: ClientVisitPhotoInput | undefined;
   now?: Date;
   ip?: string | null;
@@ -798,8 +841,32 @@ export async function recordClientVisit(input: {
     throw new HttpError(400, "INVALID_ACCURACY", "Akurasi GPS tidak valid");
   }
   const notes = text(input.notes, "Catatan", 0, 1000, true);
-  const address = await reverseGeocodeCoordinates(latitude, longitude);
+  const idempotencyKey = visitIdempotencyKey(input.idempotencyKey);
   const now = input.now ?? new Date();
+  const clientCapturedAt = visitCapturedAt(input.clientCapturedAt, now);
+  if (idempotencyKey) {
+    const replay = await withTenant(input.ctx, (db) =>
+      db.clientVisitLog.findFirst({
+        where: { memberId: input.ctx.memberId, idempotencyKey },
+        include: LOG_INCLUDE,
+      }),
+    );
+    if (replay) {
+      if (replay.type !== type) {
+        throw new HttpError(
+          409,
+          "IDEMPOTENCY_CONFLICT",
+          "Idempotency-Key sudah dipakai untuk kunjungan lain",
+        );
+      }
+      return toLog(replay);
+    }
+  }
+  const providedAddress =
+    input.address === undefined || input.address === null
+      ? null
+      : text(input.address, "Alamat client", 0, 500, true);
+  const address = providedAddress ?? (await reverseGeocodeCoordinates(latitude, longitude));
   const today = dayKey(now);
 
   const schedule = await withTenant(input.ctx, (db) =>
@@ -871,6 +938,8 @@ export async function recordClientVisit(input: {
           memberId: input.ctx.memberId,
           type,
           timestampServer: now,
+          clientCapturedAt,
+          idempotencyKey,
           latitude,
           longitude,
           address,
@@ -922,6 +991,9 @@ export async function recordAdHocClientVisit(input: {
   longitude: unknown;
   accuracyMeters: unknown;
   notes: unknown;
+  address?: unknown;
+  clientCapturedAt?: Date | null;
+  idempotencyKey?: string | null;
   photo?: ClientVisitPhotoInput | undefined;
   now?: Date;
   ip?: string | null;
@@ -941,7 +1013,32 @@ export async function recordAdHocClientVisit(input: {
   if (!Number.isFinite(accuracyMeters) || accuracyMeters < 0 || accuracyMeters > 100_000) {
     throw new HttpError(400, "INVALID_ACCURACY", "Akurasi GPS tidak valid");
   }
-  const address = await reverseGeocodeCoordinates(latitude, longitude);
+  const idempotencyKey = visitIdempotencyKey(input.idempotencyKey);
+  const now = input.now ?? new Date();
+  const clientCapturedAt = visitCapturedAt(input.clientCapturedAt, now);
+  if (idempotencyKey) {
+    const replay = await withTenant(input.ctx, (db) =>
+      db.clientVisitLog.findFirst({
+        where: { memberId: input.ctx.memberId, idempotencyKey },
+        include: LOG_INCLUDE,
+      }),
+    );
+    if (replay) {
+      if (replay.type !== CLIENT_VISIT_AD_HOC_TYPE) {
+        throw new HttpError(
+          409,
+          "IDEMPOTENCY_CONFLICT",
+          "Idempotency-Key sudah dipakai untuk kunjungan lain",
+        );
+      }
+      return toLog(replay);
+    }
+  }
+  const providedAddress =
+    input.address === undefined || input.address === null
+      ? null
+      : text(input.address, "Alamat client", 0, 500, true);
+  const address = providedAddress ?? (await reverseGeocodeCoordinates(latitude, longitude));
   const settings = await withTenant(input.ctx, (db) =>
     db.clientVisitSetting.findFirst(),
   );
@@ -951,62 +1048,82 @@ export async function recordAdHocClientVisit(input: {
 
   const logId = randomUUID();
   const stored = input.photo ? await storeClientVisitPhoto(logId, input.photo) : null;
-  const now = input.now ?? new Date();
-  const row = await withTenant(input.ctx, (db) =>
-    db.$transaction(async (tx) => {
-      const created = await tx.clientVisitLog.create({
-        data: {
-          id: logId,
-          tenantId: input.ctx.tenantId,
-          scheduleId: null,
-          clientId: null,
-          clientName,
-          memberId: input.ctx.memberId,
-          type: CLIENT_VISIT_AD_HOC_TYPE,
-          timestampServer: now,
-          latitude,
-          longitude,
-          address,
-          accuracyMeters,
-          distanceMeters: null,
-          isInsideRadius: null,
-          ...(stored
-            ? {
-                photoUrl: `/api/mobile/client-visits/logs/${logId}/photo`,
-                photoHash: stored.photoHash,
-                photoFileName: stored.photoFileName,
-                photoContentType: stored.photoContentType,
-              }
-            : {}),
-          notes,
-          validationStatus: "VALID",
-        },
-        include: LOG_INCLUDE,
-      });
-      await writeAudit(
-        {
-          tenantId: input.ctx.tenantId,
-          actorType: "USER",
-          actorUserId: input.ctx.userId,
-          actorMemberId: input.ctx.memberId,
-          action: "client_visit.adhoc_create",
-          resourceType: "client_visit_log",
-          resourceId: logId,
-          metadata: {
+  try {
+    const row = await withTenant(input.ctx, (db) =>
+      db.$transaction(async (tx) => {
+        const created = await tx.clientVisitLog.create({
+          data: {
+            id: logId,
+            tenantId: input.ctx.tenantId,
+            scheduleId: null,
+            clientId: null,
             clientName,
+            memberId: input.ctx.memberId,
+            type: CLIENT_VISIT_AD_HOC_TYPE,
+            timestampServer: now,
+            clientCapturedAt,
+            idempotencyKey,
+            latitude,
+            longitude,
+            address,
             accuracyMeters,
-            notesLength: notes.length,
-            hasPhoto: Boolean(stored),
+            distanceMeters: null,
+            isInsideRadius: null,
+            ...(stored
+              ? {
+                  photoUrl: `/api/mobile/client-visits/logs/${logId}/photo`,
+                  photoHash: stored.photoHash,
+                  photoFileName: stored.photoFileName,
+                  photoContentType: stored.photoContentType,
+                }
+              : {}),
+            notes,
+            validationStatus: "VALID",
           },
-          ip: input.ip ?? null,
-          userAgent: input.userAgent ?? null,
-        },
-        tx,
+          include: LOG_INCLUDE,
+        });
+        await writeAudit(
+          {
+            tenantId: input.ctx.tenantId,
+            actorType: "USER",
+            actorUserId: input.ctx.userId,
+            actorMemberId: input.ctx.memberId,
+            action: "client_visit.adhoc_create",
+            resourceType: "client_visit_log",
+            resourceId: logId,
+            metadata: {
+              clientName,
+              accuracyMeters,
+              notesLength: notes.length,
+              hasPhoto: Boolean(stored),
+            },
+            ip: input.ip ?? null,
+            userAgent: input.userAgent ?? null,
+          },
+          tx,
+        );
+        return created;
+      }),
+    );
+    return toLog(row);
+  } catch (error) {
+    if (!isIdempotencyTarget(error) || !idempotencyKey) throw error;
+    const replay = await withTenant(input.ctx, (db) =>
+      db.clientVisitLog.findFirst({
+        where: { memberId: input.ctx.memberId, idempotencyKey },
+        include: LOG_INCLUDE,
+      }),
+    );
+    if (!replay) throw error;
+    if (replay.type !== CLIENT_VISIT_AD_HOC_TYPE) {
+      throw new HttpError(
+        409,
+        "IDEMPOTENCY_CONFLICT",
+        "Idempotency-Key sudah dipakai untuk kunjungan lain",
       );
-      return created;
-    }),
-  );
-  return toLog(row);
+    }
+    return toLog(replay);
+  }
 }
 
 export async function listWorkspaceClientVisitLogs(input: {

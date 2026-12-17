@@ -53,6 +53,32 @@ class WorkspacePickerScreen extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               const Text('Pilih workspace yang akan dipakai untuk absensi.'),
+              if (auth.isOfflineSession) ...[
+                const SizedBox(height: 10),
+                Container(
+                  key: const Key('workspace-offline-badge'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.secondaryContainer,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(Icons.cloud_off, size: 15),
+                      SizedBox(width: 7),
+                      Expanded(
+                        child: Text(
+                          'Mode offline aktif. Sesi akan disinkronkan saat terhubung.',
+                          style: TextStyle(fontSize: 11.5),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               if (auth.error != null) ...[
                 const SizedBox(height: 12),
                 Text(

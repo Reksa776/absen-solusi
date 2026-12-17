@@ -22,6 +22,12 @@ class SessionProfile {
   final User user;
   final List<Workspace> workspaces;
   final String? activeTenantId;
+
+  Map<String, dynamic> toJson() => {
+    'user': user.toJson(),
+    'activeTenantId': activeTenantId,
+    'workspaces': workspaces.map((workspace) => workspace.toJson()).toList(),
+  };
 }
 
 class AuthResult extends SessionProfile {

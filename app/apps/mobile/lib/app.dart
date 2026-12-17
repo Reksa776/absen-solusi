@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'core/root_navigator.dart';
@@ -25,7 +27,7 @@ class AbsensiApp extends StatefulWidget {
   State<AbsensiApp> createState() => _AbsensiAppState();
 }
 
-class _AbsensiAppState extends State<AbsensiApp> {
+class _AbsensiAppState extends State<AbsensiApp> with WidgetsBindingObserver {
   bool _picked = false;
   late final AppUpdateService _updates =
       widget.updateService ?? AppUpdateService();
@@ -33,7 +35,36 @@ class _AbsensiAppState extends State<AbsensiApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    widget.auth.api.connection?.addListener(_onConnectionChanged);
     widget.auth.restore();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    widget.auth.api.connection?.removeListener(_onConnectionChanged);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && widget.auth.isAuthenticated) {
+      unawaited(widget.auth.refreshSession());
+      unawaited(widget.auth.syncOfflineClientVisits());
+    }
+  }
+
+  void _onConnectionChanged() {
+    if (!mounted) return;
+    final connection = widget.auth.api.connection;
+    if (connection == null || connection.isOffline) return;
+    if (widget.auth.isAuthenticated && widget.auth.isOfflineSession) {
+      unawaited(widget.auth.refreshSession());
+    }
+    if (widget.auth.isAuthenticated) {
+      unawaited(widget.auth.syncOfflineClientVisits());
+    }
   }
 
   @override
