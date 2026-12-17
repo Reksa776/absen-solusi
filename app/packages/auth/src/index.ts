@@ -438,6 +438,15 @@ export {
   type PayrollTotals,
 } from "./payroll.js";
 export {
+  ANALYTICS_RANGES,
+  getAnalyticsDashboard,
+  type AnalyticsDashboard,
+  type AnalyticsDivisionRow,
+  type AnalyticsHourBucket,
+  type AnalyticsRange,
+  type AnalyticsTrendDay,
+} from "./analytics.js";
+export {
   BREAK_MINUTES_DEFAULT,
   breakMinutes,
   exportMonthlyCsv,

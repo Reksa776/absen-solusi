@@ -10,6 +10,12 @@ type NavEntry = NavGroup | { label: string; slug: string; permission: string; st
 
 const NAV_ENTRIES: readonly NavEntry[] = [
   {
+    label: "Analitik",
+    slug: "analytics",
+    permission: "attendance.read",
+    standalone: true,
+  },
+  {
     label: "Kelola Karyawan",
     items: [
       { slug: "divisions", label: "Divisi", permission: "member.read" },
@@ -135,6 +141,7 @@ const BREADCRUMBS: Record<string, string> = {
   "warning-letters": "Surat peringatan",
   broadcasts: "Broadcast",
   reports: "Laporan",
+  analytics: "Analitik",
   payroll: "Gaji",
   notifications: "Notifikasi",
   late: "Statistik keterlambatan",
