@@ -85,8 +85,8 @@ bool _isPrivateLanHost(String host) {
 String? _parseEndpoint(
   String envName,
   String raw, {
-  required bool requireHttpsOrPrivateLan,
-}) {
+    required bool requirePrivateLanForHttp,
+  }) {
   final trimmed = raw.trim();
   if (trimmed.isEmpty) return null;
   var candidate = trimmed;
@@ -96,7 +96,7 @@ String? _parseEndpoint(
   final uri = Uri.tryParse(candidate);
   if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
     throw AppConfigException(
-      '$envName tidak valid: "$raw". Gunakan URL lengkap, misalnya https://host:port.',
+      '$envName tidak valid: "$raw". Gunakan URL lengkap, misalnya https://host:port atau http://host:port.',
     );
   }
   final scheme = uri.scheme.toLowerCase();
@@ -106,16 +106,12 @@ String? _parseEndpoint(
   if (uri.hasQuery || uri.hasFragment) {
     throw AppConfigException('$envName tidak boleh berisi query atau fragment.');
   }
-  if (requireHttpsOrPrivateLan) {
-    if (scheme == 'http' && !_isPrivateLanHost(uri.host)) {
-      throw AppConfigException(
-        '$envName wajib HTTPS untuk host publik. HTTP hanya diizinkan untuk '
-        'host jaringan lokal kantor (10.x, 172.16-31.x, 192.168.x, localhost).',
-      );
-    }
-  } else if (scheme != 'https') {
+  if (requirePrivateLanForHttp &&
+      scheme == 'http' &&
+      !_isPrivateLanHost(uri.host)) {
     throw AppConfigException(
-      'API_PUBLIC_URL wajib memakai HTTPS. Gunakan API_LOCAL_URL untuk HTTP LAN.',
+      '$envName wajib HTTPS untuk host publik. HTTP hanya diizinkan untuk '
+      'host jaringan lokal kantor (10.x, 172.16-31.x, 192.168.x, localhost).',
     );
   }
   return candidate;
@@ -127,12 +123,12 @@ ApiEndpointConfig validateApiEnv(Map<String, String> env) {
   final publicUrl = _parseEndpoint(
     'API_PUBLIC_URL',
     publicRaw,
-    requireHttpsOrPrivateLan: false,
+    requirePrivateLanForHttp: false,
   );
   final localUrl = _parseEndpoint(
     'API_LOCAL_URL',
     localRaw,
-    requireHttpsOrPrivateLan: true,
+    requirePrivateLanForHttp: true,
   );
   if (publicUrl == null && localUrl == null) {
     throw const AppConfigException(

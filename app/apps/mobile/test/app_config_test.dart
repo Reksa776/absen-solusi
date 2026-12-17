@@ -34,16 +34,26 @@ API_LOCAL_URL='http://192.168.1.10:3000/'
     );
   });
 
-  test('API_PUBLIC_URL wajib HTTPS untuk host publik', () {
+  test('API_PUBLIC_URL menerima HTTP untuk IP publik non-TLS', () {
+    final config = AppConfig.fromEnvContent(
+      'API_PUBLIC_URL=http://103.93.132.214:3013/\nAPI_LOCAL_URL=',
+    );
+    expect(config.publicUrl, 'http://103.93.132.214:3013');
+    expect(config.localUrl, isNull);
+    expect(config.defaultBaseUrl, 'http://103.93.132.214:3013');
+    expect(config.hasPublic, true);
+  });
+
+  test('API_PUBLIC_URL menolak skema selain http dan https', () {
     expect(
       () => AppConfig.fromEnvContent(
-        'API_PUBLIC_URL=http://absensi.example.com\nAPI_LOCAL_URL=',
+        'API_PUBLIC_URL=ftp://103.93.132.214:3013\nAPI_LOCAL_URL=',
       ),
       throwsA(
         isA<AppConfigException>().having(
           (error) => error.message,
           'message',
-          contains('HTTPS'),
+          contains('http:// atau https://'),
         ),
       ),
     );

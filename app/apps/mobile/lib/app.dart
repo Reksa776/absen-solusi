@@ -176,7 +176,7 @@ class ConfigurationErrorApp extends StatelessWidget {
                     const SizedBox(height: 14),
                     const Text(
                       'Salin apps/mobile/.env.example menjadi apps/mobile/.env, '
-                      'isi API_PUBLIC_URL (HTTPS) dan/atau API_LOCAL_URL (LAN), '
+                      'isi API_PUBLIC_URL (HTTPS/HTTP) dan/atau API_LOCAL_URL (LAN), '
                       'lalu build ulang aplikasi.',
                       style: TextStyle(
                         fontSize: 12,

@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
     <!-- Aplikasi memvalidasi konfigurasi sebelum request:
-         API_PUBLIC_URL wajib HTTPS, sedangkan API_LOCAL_URL boleh HTTP hanya
-         untuk host jaringan privat/loopback kantor. Android NSC tidak mendukung
-         rentang IP LAN, sehingga cleartext diizinkan di sini dan dibatasi oleh
-         validasi AppConfig. Untuk build yang hanya memakai endpoint publik,
-         base-config dapat dikembalikan ke cleartextTrafficPermitted="false". -->
+         API_PUBLIC_URL boleh HTTPS atau HTTP (termasuk IP publik non-TLS),
+         sedangkan API_LOCAL_URL HTTP hanya untuk host jaringan privat/loopback
+         kantor. Android NSC tidak mendukung rentang IP LAN, sehingga cleartext
+         diizinkan di sini dan dibatasi oleh validasi AppConfig. Untuk build yang
+         hanya memakai endpoint HTTPS, base-config dapat dikembalikan ke
+         cleartextTrafficPermitted="false". -->
     <base-config cleartextTrafficPermitted="true" />
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">10.0.2.2</domain>
