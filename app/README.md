@@ -28,6 +28,7 @@ app/
 | `npm test` | jalankan test workspace yang sudah ada |
 | `npm run prisma:generate` | generate Prisma Client |
 | `npm run prisma:validate` | validasi schema Prisma |
+| `npm run seed:dev-users` | buat/reset akun percobaan lokal (`admin.dev@local.test`, `user.dev@local.test`) |
 | `npm run e2e:csp` | Playwright E2E CSP nonce + hidrasi (HTTPS lokal) |
 | `npm run ci:all-tags` | clean-checkout semua tag checkpoint Phase 1–5 |
 | `CI_SKIP_MOBILE=1 npm run ci:all-tags` | sama, tanpa Flutter (debug cepat) |

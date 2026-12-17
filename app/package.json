@@ -13,7 +13,9 @@
   "scripts": {
     "build:packages": "npm run build --workspace @absensi/permissions && npm run build --workspace @absensi/database && npm run build --workspace @absensi/auth",
     "build": "npm run build:packages && npm run build --workspace @absensi/worker && npm run build --workspace @absensi/web",
-    "typecheck": "npm run build:packages && npm run typecheck --workspace @absensi/worker && npm run typecheck --workspace @absensi/web && npm run typecheck --workspace @absensi/auth && npm run typecheck --workspace @absensi/database && npm run typecheck --workspace @absensi/permissions",
+    "typecheck": "npm run build:packages && npm run typecheck --workspace @absensi/worker && npm run typecheck --workspace @absensi/web && npm run typecheck --workspace @absensi/auth && npm run typecheck --workspace @absensi/database && npm run typecheck --workspace @absensi/permissions && npm run typecheck:scripts",
+    "typecheck:scripts": "tsc -p scripts/tsconfig.json --noEmit",
+    "seed:dev-users": "node scripts/seed-dev-users.ts",
     "test:run": "npm run build && npm run test --workspaces --if-present",
     "test": "bash scripts/test-ci.sh",
     "test:ci": "bash scripts/test-ci.sh",
