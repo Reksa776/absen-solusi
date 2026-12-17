@@ -81,6 +81,13 @@ export const API_ROUTE_POLICIES: Record<string, ApiRoutePolicy> = {
     kind: "permission",
     permission: "member.invite",
   },
+  "/api/workspaces/:id/admin-accounts": {
+    kind: "methods",
+    methods: {
+      GET: { kind: "permission", permission: "workspace.manage" },
+      POST: { kind: "permission", permission: "workspace.manage" },
+    },
+  },
   "/api/workspaces/:id/members/:memberId/password": {
     kind: "permission",
     permission: "member.manage",

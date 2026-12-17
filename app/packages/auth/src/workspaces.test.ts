@@ -349,6 +349,28 @@ test("L5: respons member tidak memuat hash/token dan field dibatasi", async () =
   assert.deepEqual(result.members[0]?.roleKeys, ["WORKSPACE_OWNER"]);
 });
 
+test("L6: excludeAdminRoles menyembunyikan OWNER/ADMIN/HR tetapi mempertahankan EMPLOYEE", async () => {
+  const tenant = await seedTenant(db);
+  const ctx = await ctxFor(tenant.tenantId, tenant.ownerUserId, tenant.ownerMemberId);
+  await seedMember(db, tenant.tenantId, tenant.roles.WORKSPACE_ADMIN);
+  await seedMember(db, tenant.tenantId, tenant.roles.HR);
+  const employee = await seedMember(db, tenant.tenantId, tenant.roles.EMPLOYEE);
+
+  const filtered = await listWorkspaceMembers({
+    ctx,
+    workspaceId: tenant.tenantId,
+    excludeAdminRoles: true,
+  });
+  assert.deepEqual(
+    filtered.members.map((row) => row.id),
+    [employee.memberId],
+  );
+  assert.equal(filtered.pagination.total, 1);
+
+  const all = await listWorkspaceMembers({ ctx, workspaceId: tenant.tenantId });
+  assert.equal(all.pagination.total, 4);
+});
+
 test("M4: kegagalan audit menggagalkan workspace.create dan rollback", async () => {
   const tenant = await seedTenant(db);
   const before = await db.workspace.count();

@@ -35,6 +35,7 @@ export async function GET(
       workspaceId: id,
       limit: numericQueryParam(url.searchParams.get("limit")),
       offset: numericQueryParam(url.searchParams.get("offset")),
+      excludeAdminRoles: true,
     });
     return jsonResponse(result);
   } catch (error) {

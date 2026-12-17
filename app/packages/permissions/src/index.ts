@@ -50,6 +50,13 @@ export const ROLE_KEYS = [
 
 export type RoleKey = (typeof ROLE_KEYS)[number];
 
+/** Role admin yang disembunyikan dari daftar Data Karyawan biasa. */
+export const ADMIN_ROLE_KEYS: readonly RoleKey[] = [
+  "WORKSPACE_OWNER",
+  "WORKSPACE_ADMIN",
+  "HR",
+];
+
 export const ROLE_LABELS: Record<RoleKey, string> = {
   WORKSPACE_OWNER: "Workspace Owner",
   WORKSPACE_ADMIN: "Workspace Admin",

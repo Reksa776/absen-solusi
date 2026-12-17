@@ -576,6 +576,17 @@ export {
   type AcceptInvitationResult,
 } from "./invitations.js";
 export {
+  ADMIN_ROLE_KEYS,
+  ADMIN_ROLE_OPTIONS,
+  createAdminAccount,
+  listAdminAccounts,
+  type AdminAccountSummary,
+  type CreateAdminAccountInput,
+  type CreateAdminAccountResult,
+  type ListAdminAccountsInput,
+  type ListAdminAccountsResult,
+} from "./admin-accounts.js";
+export {
   directAddMember,
   resetMemberPassword,
   updateMemberEmployee,

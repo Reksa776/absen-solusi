@@ -11,7 +11,7 @@ import {
   type Prisma,
   type TenantContext,
 } from "@absensi/database";
-import { isRoleKey, type RoleKey } from "@absensi/permissions";
+import { ADMIN_ROLE_KEYS, isRoleKey, type RoleKey } from "@absensi/permissions";
 
 import { assertEmail, assertName, assertRoleKey } from "./users.js";
 import { HttpError } from "./http.js";
@@ -615,6 +615,11 @@ export type ListWorkspaceMembersInput = {
   workspaceId: string;
   limit?: number | undefined;
   offset?: number | undefined;
+  /**
+   * Untuk daftar Data Karyawan biasa: sembunyikan member yang memiliki role
+   * admin. Default false agar dropdown/approval/audit tetap melihat semua.
+   */
+  excludeAdminRoles?: boolean | undefined;
 };
 
 export type WorkspaceMemberSummary = {
@@ -652,9 +657,18 @@ export async function listWorkspaceMembers(
   );
   const offset = normalizePaginationValue(input.offset, 0, 0, Number.MAX_SAFE_INTEGER);
 
+  const where: Prisma.WorkspaceMemberWhereInput = input.excludeAdminRoles
+    ? {
+        roles: {
+          none: { role: { key: { in: [...ADMIN_ROLE_KEYS] } } },
+        },
+      }
+    : {};
+
   return withTenant(input.ctx, async (db) => {
-    const total = await db.workspaceMember.count();
+    const total = await db.workspaceMember.count({ where });
     const rows = await db.workspaceMember.findMany({
+      where,
       include: {
         user: { select: { id: true, name: true, email: true } },
         division: { select: { name: true } },

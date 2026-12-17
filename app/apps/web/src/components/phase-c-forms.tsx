@@ -32,9 +32,15 @@ async function requestJson(
     body: JSON.stringify(payload),
   });
   const body = (await response.json().catch(() => ({}))) as Record<string, unknown> & {
-    error?: { message?: string };
+    error?: { code?: string; message?: string };
   };
-  if (!response.ok) throw new Error(body.error?.message ?? "Permintaan gagal");
+  if (!response.ok) {
+    const error = new Error(body.error?.message ?? "Permintaan gagal") as Error & {
+      code?: string | undefined;
+    };
+    error.code = body.error?.code;
+    throw error;
+  }
   return body;
 }
 
@@ -961,12 +967,88 @@ export function CompanyProfileForm({
   );
 }
 
-export function AdminRoleManager({ workspaceId, members, currentMemberId }: { workspaceId: string; members: Array<{ id: string; name: string; email: string; roleKeys: string[]; status: string }>; currentMemberId: string }) {
+const ADMIN_ROLES = [
+  { key: "WORKSPACE_OWNER", label: "Workspace Owner" },
+  { key: "WORKSPACE_ADMIN", label: "Workspace Admin" },
+  { key: "HR", label: "HR" },
+] as const;
+
+type AdminAccountRow = {
+  memberId: string;
+  userId: string;
+  name: string;
+  email: string;
+  roleKeys: string[];
+  status: string;
+  joinedAt: string | null;
+};
+
+export function AdminRoleManager({ workspaceId, accounts, currentMemberId }: { workspaceId: string; accounts: AdminAccountRow[]; currentMemberId: string }) {
   const router = useRouter();
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<{ message: string; code?: string | undefined } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const roles = ["HR", "MANAGER", "SUPERVISOR", "EMPLOYEE"];
+  const [form, setForm] = useState({
+    name: "",
+    email: "",
+    password: "",
+    role: "WORKSPACE_ADMIN",
+  });
+
+  function errorCode(caught: unknown): string | undefined {
+    return caught instanceof Error && "code" in caught
+      ? (caught as Error & { code?: string }).code
+      : undefined;
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await requestJson(`/api/workspaces/${workspaceId}/admin-accounts`, "POST", {
+        name: form.name,
+        email: form.email,
+        password: form.password,
+        role: form.role,
+      });
+      setNotice(`Akun admin ${form.email} berhasil ditambahkan dengan role ${form.role}.`);
+      setForm({ name: "", email: "", password: "", role: form.role });
+      router.refresh();
+    } catch (caught) {
+      setError({
+        message: caught instanceof Error ? caught.message : "Gagal menambah akun admin",
+        code: errorCode(caught),
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function promote() {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await requestJson(`/api/workspaces/${workspaceId}/admin-accounts`, "POST", {
+        email: form.email,
+        role: form.role,
+        promoteExisting: true,
+      });
+      setNotice(`Akun ${form.email} dipromosikan menjadi ${form.role}.`);
+      setForm({ name: "", email: "", password: "", role: form.role });
+      router.refresh();
+    } catch (caught) {
+      setError({
+        message: caught instanceof Error ? caught.message : "Gagal mempromosikan akun",
+        code: errorCode(caught),
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function change(memberId: string, role: string) {
     setBusyId(memberId);
@@ -977,19 +1059,88 @@ export function AdminRoleManager({ workspaceId, members, currentMemberId }: { wo
       setNotice("Role admin diperbarui.");
       router.refresh();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Gagal mengubah role");
+      setError({
+        message: caught instanceof Error ? caught.message : "Gagal mengubah role",
+        code: errorCode(caught),
+      });
     } finally {
       setBusyId(null);
     }
   }
 
   return (
-    <div className="table-wrap">
-      {error ? <p role="alert" className="alert" style={{ margin: "0.8rem" }}>{error}</p> : null}
-      {notice ? <p role="status" className="notice" style={{ margin: "0.8rem" }}>{notice}</p> : null}
-      <div className="table-head"><div><h2 className="section-title">Akun admin workspace</h2><p className="section-note">Owner tidak dapat diturunkan dari halaman ini.</p></div><span className="badge badge--neutral">{members.length} akun</span></div>
-      <div className="table-scroll"><table className="data"><thead><tr><th>Nama</th><th>Email</th><th>Role saat ini</th><th>Ubah role</th></tr></thead><tbody>{members.map((member) => <tr key={member.id}><td><span className="cell-title">{member.name}</span><span className="cell-sub">{member.status}</span></td><td className="muted">{member.email}</td><td className="mono">{member.roleKeys.join(", ")}</td><td>{member.id === currentMemberId || member.roleKeys.includes("WORKSPACE_OWNER") ? <span className="badge badge--green">Owner</span> : <select className="select-inline" defaultValue={member.roleKeys[0] ?? "EMPLOYEE"} disabled={busyId === member.id} onChange={(e) => change(member.id, e.target.value)}>{roles.map((role) => <option key={role} value={role}>{role}</option>)}</select>}</td></tr>)}</tbody></table></div>
-    </div>
+    <section className="stack-lg">
+      {error ? (
+        <div role="alert" className="alert">
+          <p style={{ margin: 0 }}>{error.message}</p>
+          {error.code === "ALREADY_MEMBER" ? (
+            <button type="button" className="btn btn--secondary btn--sm" onClick={promote} disabled={busy}>
+              {busy ? "Memproses…" : `Promosikan akun ini menjadi ${form.role}`}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {notice ? <p role="status" className="notice">{notice}</p> : null}
+
+      <form onSubmit={submit} className="form-card" aria-label="Tambah akun admin" aria-busy={busy}>
+        <div className="card-head" style={{ padding: "0 0 0.85rem", borderBottom: "none" }}>
+          <div>
+            <h2 className="section-title">Tambah akun admin baru</h2>
+            <p className="section-note">Akun langsung aktif tanpa undangan. Password awal minimal 12 karakter dan disimpan sebagai hash Argon2id.</p>
+          </div>
+        </div>
+        <div className="form-grid">
+          <label className="field">Nama<input required minLength={2} maxLength={120} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} disabled={busy} /></label>
+          <label className="field">Email<input type="email" required maxLength={255} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} disabled={busy} /></label>
+          <label className="field">Password awal<input type="password" required minLength={12} maxLength={128} autoComplete="new-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} disabled={busy} /></label>
+          <label className="field">Role admin<select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} disabled={busy}>{ADMIN_ROLES.map((role) => <option key={role.key} value={role.key}>{role.label}</option>)}</select></label>
+          <div><button className="btn btn--primary" disabled={busy}>{busy ? "Menambah…" : "Tambah akun admin"}</button></div>
+        </div>
+      </form>
+
+      <div className="table-wrap">
+        <div className="table-head"><div><h2 className="section-title">Akun admin aktif</h2><p className="section-note">Owner tidak dapat diturunkan dari halaman ini.</p></div><span className="badge badge--neutral">{accounts.length} akun</span></div>
+        <div className="table-scroll">
+          <table className="data">
+            <thead><tr><th>Nama</th><th>Email</th><th>Role admin</th><th>Status</th><th>Ubah role</th></tr></thead>
+            <tbody>
+              {accounts.length === 0 ? <tr><td colSpan={5} className="empty">Belum ada akun admin.</td></tr> : null}
+              {accounts.map((account) => {
+                const isOwner = account.roleKeys.includes("WORKSPACE_OWNER");
+                const locked = account.memberId === currentMemberId || isOwner;
+                return (
+                  <tr key={account.memberId}>
+                    <td>
+                      <span className="cell-title">{account.name}</span>
+                      {account.joinedAt ? <span className="cell-sub">Bergabung {new Intl.DateTimeFormat("id-ID", { dateStyle: "medium" }).format(new Date(account.joinedAt))}</span> : null}
+                    </td>
+                    <td className="muted">{account.email}</td>
+                    <td className="mono">{account.roleKeys.join(", ") || "—"}</td>
+                    <td><span className="badge badge--green">{account.status}</span></td>
+                    <td>
+                      {locked ? (
+                        <span className="badge badge--green">{isOwner ? "Owner" : "Akun Anda"}</span>
+                      ) : (
+                        <select
+                          className="select-inline"
+                          value={account.roleKeys.find((key) => key !== "WORKSPACE_OWNER") ?? "WORKSPACE_ADMIN"}
+                          disabled={busyId === account.memberId}
+                          onChange={(e) => change(account.memberId, e.target.value)}
+                        >
+                          {ADMIN_ROLES.filter((role) => role.key !== "WORKSPACE_OWNER").map((role) => (
+                            <option key={role.key} value={role.key}>{role.label}</option>
+                          ))}
+                        </select>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
   );
 }
 
