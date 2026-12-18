@@ -34,6 +34,10 @@ export const API_ROUTE_POLICIES: Record<string, ApiRoutePolicy> = {
     kind: "public",
     reason: "unduhan APK rilis resmi yang dipasang pengguna",
   },
+  "/api/mobile/app-release": {
+    kind: "public",
+    reason: "metadata rilis Android (versi, APK, SHA-256) untuk pembaruan aplikasi",
+  },
   "/api/auth/register": { kind: "public", reason: "bootstrap user pertama" },
   "/api/auth/login": { kind: "public", reason: "login (rate limited + CSRF cookie mode)" },
   "/api/auth/login/2fa": {

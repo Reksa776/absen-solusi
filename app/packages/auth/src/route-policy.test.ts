@@ -78,6 +78,7 @@ test("H3: hanya health/login/register/csrf/ready/accept-invitation/rilis mobile 
     "/api/health/ready",
     "/api/invitations/accept",
     "/api/mobile/apk/latest",
+    "/api/mobile/app-release",
     "/api/mobile/version",
   ]);
 });

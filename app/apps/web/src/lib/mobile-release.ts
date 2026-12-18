@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -8,6 +9,14 @@ export type MobileReleaseVersion = {
   forceUpdate: boolean;
   changelog: string;
   downloadUrl: string;
+};
+
+export type MobileReleaseManifest = MobileReleaseVersion & {
+  versionName: string;
+  versionCode: number;
+  apkUrl: string;
+  sha256: string | null;
+  releaseNotes: string;
 };
 
 export const APK_FILENAME = "absensi-mobile.apk";
@@ -83,6 +92,29 @@ export async function readMobileVersion(): Promise<MobileReleaseVersion> {
   } catch {
     return { ...DEFAULT_MOBILE_VERSION };
   }
+}
+
+/** SHA-256 berkas APK yang tersimpan; null bila APK belum diunggah. */
+export async function apkSha256(): Promise<string | null> {
+  try {
+    const bytes = await readFile(apkFilePath());
+    return createHash("sha256").update(bytes).digest("hex");
+  } catch {
+    return null;
+  }
+}
+
+/** Metadata rilis untuk aplikasi Android (mendukung nama field versi baru). */
+export async function readReleaseManifest(): Promise<MobileReleaseManifest> {
+  const version = await readMobileVersion();
+  return {
+    ...version,
+    versionName: version.latestVersion,
+    versionCode: version.buildNumber,
+    apkUrl: version.downloadUrl || "/api/mobile/apk/latest",
+    sha256: await apkSha256(),
+    releaseNotes: version.changelog,
+  };
 }
 
 export async function writeMobileVersion(

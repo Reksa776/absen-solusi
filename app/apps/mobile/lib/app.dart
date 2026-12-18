@@ -125,19 +125,39 @@ class _AppUpdateGate extends StatefulWidget {
   State<_AppUpdateGate> createState() => _AppUpdateGateState();
 }
 
-class _AppUpdateGateState extends State<_AppUpdateGate> {
-  bool _checked = false;
+class _AppUpdateGateState extends State<_AppUpdateGate>
+    with WidgetsBindingObserver {
+  bool _showing = false;
+  DateTime? _lastCheck;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (!widget.enabled) return;
     WidgetsBinding.instance.addPostFrameCallback((_) => _check());
   }
 
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed || !widget.enabled) return;
+    final last = _lastCheck;
+    if (last != null && DateTime.now().difference(last) < const Duration(minutes: 5)) {
+      return;
+    }
+    unawaited(_check());
+  }
+
   Future<void> _check() async {
-    if (_checked || !mounted) return;
-    _checked = true;
+    if (!mounted || _showing) return;
+    _showing = true;
+    _lastCheck = DateTime.now();
     try {
       final result = await widget.service.checkForUpdate();
       if (result == null || !mounted) return;
@@ -148,6 +168,8 @@ class _AppUpdateGateState extends State<_AppUpdateGate> {
       );
     } catch (_) {
       // Pemeriksaan otomatis bersifat opsional.
+    } finally {
+      _showing = false;
     }
   }
 

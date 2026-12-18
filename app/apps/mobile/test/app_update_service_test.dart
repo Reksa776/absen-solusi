@@ -3,14 +3,20 @@ import 'dart:io';
 
 import 'package:absensi_mobile/services/app_update_service.dart';
 import 'package:absensi_mobile/widgets/update_dialog.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 
-AppUpdateService buildService(MockClient client, Directory directory) {
+AppUpdateService buildService(
+  MockClient client,
+  Directory directory, {
+  String? fallbackBaseUrl,
+}) {
   return AppUpdateService(
     baseUrl: 'https://absensi.test',
+    fallbackBaseUrl: fallbackBaseUrl,
     client: client,
     cacheDirectory: () async => directory,
   );
@@ -37,7 +43,7 @@ void main() {
 
   test('membaca metadata rilis dan memakai endpoint APK default', () async {
     final client = MockClient((request) async {
-      expect(request.url.path, '/api/mobile/version');
+      expect(request.url.path, '/api/mobile/app-release');
       return http.Response(
         jsonEncode({
           'latestVersion': '1.2.0',
@@ -58,6 +64,128 @@ void main() {
       buildService(client, directory).downloadUri(latest).toString(),
       'https://absensi.test/api/mobile/apk/latest',
     );
+  });
+
+  test('membaca alias field baru versionName/versionCode/apkUrl/releaseNotes', () async {
+    final client = MockClient(
+      (_) async => http.Response(
+        jsonEncode({
+          'versionName': '1.5.0',
+          'versionCode': 24,
+          'apkUrl': '/releases/absen-solusi.apk',
+          'sha256': 'ABC123',
+          'releaseNotes': 'Catatan rilis baru.',
+          'forceUpdate': true,
+        }),
+        200,
+      ),
+    );
+
+    final latest = await buildService(client, directory).latest();
+    expect(latest.latestVersion, '1.5.0');
+    expect(latest.buildNumber, 24);
+    expect(latest.downloadUrl, '/releases/absen-solusi.apk');
+    expect(latest.sha256, 'abc123');
+    expect(latest.changelog, 'Catatan rilis baru.');
+    expect(latest.forceUpdate, isTrue);
+    expect(
+      buildService(client, directory).downloadUri(latest).toString(),
+      'https://absensi.test/releases/absen-solusi.apk',
+    );
+  });
+
+  test('perbandingan versi memakai build number remote > terpasang', () {
+    expect(release.isNewerThan(4), isTrue);
+    expect(release.isNewerThan(5), isFalse);
+    expect(release.isNewerThan(6), isFalse);
+  });
+
+  test('metadata dengan build sama atau lebih lama bukan pembaruan', () async {
+    final client = MockClient(
+      (_) async => http.Response(
+        jsonEncode({
+          'latestVersion': '1.0.0',
+          'buildNumber': 1,
+          'forceUpdate': false,
+          'changelog': '',
+          'downloadUrl': '',
+        }),
+        200,
+      ),
+    );
+    final result = await buildService(client, directory).checkForUpdate();
+    expect(result, isNull);
+  });
+
+  test('cek rilis failover dari API publik (503) ke API lokal', () async {
+    final hosts = <String>[];
+    final client = MockClient((request) async {
+      hosts.add(request.url.host);
+      if (request.url.host == 'public.test') {
+        return http.Response('{}', 503);
+      }
+      return http.Response(
+        jsonEncode({
+          'versionName': '2.0.0',
+          'versionCode': 30,
+          'apkUrl': '/api/mobile/apk/latest',
+          'releaseNotes': 'Rilis lokal.',
+          'forceUpdate': false,
+        }),
+        200,
+      );
+    });
+    final service = AppUpdateService(
+      baseUrl: 'https://public.test',
+      fallbackBaseUrl: 'http://local.test',
+      client: client,
+      cacheDirectory: () async => directory,
+    );
+
+    final latest = await service.latest();
+    expect(latest.latestVersion, '2.0.0');
+    expect(latest.buildNumber, 30);
+    expect(hosts, ['public.test', 'local.test']);
+    expect(service.baseUrl, 'http://local.test');
+  });
+
+  test('cek rilis failover saat endpoint publik gagal jaringan', () async {
+    final client = MockClient((request) async {
+      if (request.url.host == 'public.test') {
+        throw const SocketException('jaringan publik gagal');
+      }
+      return http.Response(
+        jsonEncode({
+          'latestVersion': '2.0.0',
+          'buildNumber': 30,
+          'forceUpdate': false,
+          'changelog': '',
+          'downloadUrl': '',
+        }),
+        200,
+      );
+    });
+    final service = AppUpdateService(
+      baseUrl: 'https://public.test',
+      fallbackBaseUrl: 'http://local.test',
+      client: client,
+      cacheDirectory: () async => directory,
+    );
+
+    final latest = await service.latest();
+    expect(latest.latestVersion, '2.0.0');
+    expect(service.baseUrl, 'http://local.test');
+  });
+
+  test('cek rilis gagal total bila semua endpoint gagal', () async {
+    final client = MockClient((_) async => http.Response('{}', 500));
+    final service = AppUpdateService(
+      baseUrl: 'https://public.test',
+      fallbackBaseUrl: 'http://local.test',
+      client: client,
+      cacheDirectory: () async => directory,
+    );
+    expect(() => service.latest(), throwsA(isA<AppUpdateException>()));
   });
 
   test('downloadUrl relatif diselesaikan terhadap base URL', () {
@@ -100,29 +228,96 @@ void main() {
     expect(progress.last, 1.0);
   });
 
+  test('unduhan APK failover dari endpoint publik ke lokal', () async {
+    final payload = List<int>.filled(2048, 7);
+    final hosts = <String>[];
+    final client = MockClient((request) async {
+      hosts.add(request.url.host);
+      if (request.url.host == 'public.test') {
+        return http.Response('{}', 503);
+      }
+      return http.Response.bytes(payload, 200);
+    });
+    final service = AppUpdateService(
+      baseUrl: 'https://public.test',
+      fallbackBaseUrl: 'http://local.test',
+      client: client,
+      cacheDirectory: () async => directory,
+    );
+
+    final file = await service.download(release);
+    expect(await file.readAsBytes(), payload);
+    expect(hosts, ['public.test', 'local.test']);
+  });
+
+  test('verifikasi SHA-256 cocok menerima APK', () async {
+    final payload = List<int>.generate(4096, (index) => (index * 7) % 256);
+    final digest = sha256.convert(payload).toString();
+    final client = MockClient((_) async => http.Response.bytes(payload, 200));
+    final info = AppVersionInfo(
+      latestVersion: '1.2.0',
+      buildNumber: 5,
+      forceUpdate: false,
+      changelog: '',
+      downloadUrl: '',
+      sha256: digest,
+    );
+
+    final file = await buildService(client, directory).download(info);
+    expect(await file.readAsBytes(), payload);
+  });
+
+  test('SHA-256 tidak cocok menolak APK dan menghapus berkas', () async {
+    final payload = List<int>.generate(1024, (index) => index % 251);
+    final client = MockClient((_) async => http.Response.bytes(payload, 200));
+    const info = AppVersionInfo(
+      latestVersion: '1.2.0',
+      buildNumber: 5,
+      forceUpdate: false,
+      changelog: '',
+      downloadUrl: '',
+      sha256: 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff',
+    );
+
+    await expectLater(
+      buildService(client, directory).download(info),
+      throwsA(
+        isA<AppUpdateException>().having(
+          (error) => error.message,
+          'message',
+          contains('SHA-256'),
+        ),
+      ),
+    );
+    final folder = Directory('${directory.path}/apk_release');
+    if (await folder.exists()) {
+      expect(await folder.list().toList(), isEmpty);
+    }
+  });
+
+  test('token pembatalan menghentikan unduhan dengan pesan jelas', () async {
+    final client = MockClient(
+      (_) async => http.Response.bytes(List<int>.filled(64, 1), 200),
+    );
+    final token = AppUpdateCancelToken()..cancel();
+    await expectLater(
+      buildService(client, directory).download(release, cancelToken: token),
+      throwsA(
+        isA<AppUpdateException>().having(
+          (error) => error.message,
+          'message',
+          contains('dibatalkan'),
+        ),
+      ),
+    );
+  });
+
   test('status gagal menghasilkan AppUpdateException', () async {
     final client = MockClient((_) async => http.Response('{}', 404));
     expect(
       () => buildService(client, directory).download(release),
       throwsA(isA<AppUpdateException>()),
     );
-  });
-
-  test('metadata dengan build lebih lama tidak dianggap pembaruan', () async {
-    final client = MockClient(
-      (_) async => http.Response(
-        jsonEncode({
-          'latestVersion': '1.0.0',
-          'buildNumber': 1,
-          'forceUpdate': false,
-          'changelog': '',
-          'downloadUrl': '',
-        }),
-        200,
-      ),
-    );
-    final result = await buildService(client, directory).checkForUpdate();
-    expect(result, isNull);
   });
 
   testWidgets('dialog menampilkan versi, changelog, dan tombol nanti', (
@@ -159,6 +354,7 @@ void main() {
     expect(find.text('Perbaikan kamera selfie depan.'), findsOneWidget);
     expect(find.byKey(const Key('update-later')), findsOneWidget);
     expect(find.byKey(const Key('update-now')), findsOneWidget);
+    expect(find.text('Unduh Pembaruan'), findsOneWidget);
   });
 
   testWidgets('pembaruan wajib menyembunyikan tombol nanti', (tester) async {

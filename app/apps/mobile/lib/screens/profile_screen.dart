@@ -1596,7 +1596,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.refresh, size: 16),
-              label: Text(_checking ? 'Memeriksa…' : 'Cek Update Aplikasi'),
+              label: Text(_checking ? 'Memeriksa…' : 'Cek Pembaruan'),
             ),
           ),
         ],

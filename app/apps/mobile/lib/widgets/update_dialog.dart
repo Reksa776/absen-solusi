@@ -37,6 +37,7 @@ class _UpdateAvailableDialogState extends State<UpdateAvailableDialog> {
   File? _file;
   bool _downloading = false;
   String? _error;
+  AppUpdateCancelToken? _cancel;
 
   AppVersionInfo get _info => widget.result.info;
   InstalledAppInfo get _installed => widget.result.installed;
@@ -47,14 +48,17 @@ class _UpdateAvailableDialogState extends State<UpdateAvailableDialog> {
       await _openInstaller(existing);
       return;
     }
+    final cancel = AppUpdateCancelToken();
     setState(() {
       _downloading = true;
       _error = null;
       _progress = 0;
+      _cancel = cancel;
     });
     try {
       final file = await widget.service.download(
         _info,
+        cancelToken: cancel,
         onProgress: (value) {
           if (!mounted) return;
           setState(() => _progress = value);
@@ -73,6 +77,7 @@ class _UpdateAvailableDialogState extends State<UpdateAvailableDialog> {
       if (mounted) {
         setState(() {
           _downloading = false;
+          _cancel = null;
           _progress = _file == null ? null : _progress;
         });
       }
@@ -86,7 +91,10 @@ class _UpdateAvailableDialogState extends State<UpdateAvailableDialog> {
     );
     if (result.type == ResultType.done || !mounted) return;
     setState(() {
-      _error = 'Installer tidak dapat dibuka. Aktifkan izin “Pasang aplikasi tak dikenal” untuk Absensi, lalu coba lagi.';
+      _error =
+          'Installer tidak dapat dibuka. Buka Pengaturan Android › Aplikasi › '
+          'Absensi › Pasang aplikasi tak dikenal, izinkan, lalu tekan Buka '
+          'Installer tanpa mengunduh ulang.';
     });
   }
 
@@ -290,12 +298,16 @@ class _UpdateAvailableDialogState extends State<UpdateAvailableDialog> {
           ),
         ),
         actions: [
-          if (!forced)
+          if (_downloading)
+            TextButton(
+              key: const Key('update-cancel'),
+              onPressed: () => _cancel?.cancel(),
+              child: const Text('Batalkan'),
+            )
+          else if (!forced)
             TextButton(
               key: const Key('update-later'),
-              onPressed: _downloading
-                  ? null
-                  : () => Navigator.of(context).pop(),
+              onPressed: () => Navigator.of(context).pop(),
               child: const Text('Nanti'),
             ),
           FilledButton(
@@ -317,7 +329,7 @@ class _UpdateAvailableDialogState extends State<UpdateAvailableDialog> {
                       color: Colors.white,
                     ),
                   )
-                : Text(_file == null ? 'Update Sekarang' : 'Buka Installer'),
+                : Text(_file == null ? 'Unduh Pembaruan' : 'Buka Installer'),
           ),
         ],
       ),
