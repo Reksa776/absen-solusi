@@ -129,6 +129,7 @@ class _AppUpdateGateState extends State<_AppUpdateGate>
     with WidgetsBindingObserver {
   bool _showing = false;
   DateTime? _lastCheck;
+  int? _lastStaleBuildShown;
 
   @override
   void initState() {
@@ -161,6 +162,12 @@ class _AppUpdateGateState extends State<_AppUpdateGate>
     try {
       final result = await widget.service.checkForUpdate();
       if (result == null || !mounted) return;
+      if (result.staleArtifact) {
+        // Dialog stale hanya menampilkan informasi sekali per sesi; tidak
+        // memicu unduh/install dan tidak mengulang otomatis setiap resume.
+        if (_lastStaleBuildShown == result.info.buildNumber) return;
+        _lastStaleBuildShown = result.info.buildNumber;
+      }
       await UpdateAvailableDialog.show(
         context,
         service: widget.service,

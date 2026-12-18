@@ -393,4 +393,151 @@ void main() {
     expect(find.byKey(const Key('update-later')), findsNothing);
     expect(find.textContaining('wajib'), findsWidgets);
   });
+
+  test('perbandingan versi memakai versionName saat build tidak tersedia', () {
+    const newer = AppVersionInfo(
+      latestVersion: '1.5.1',
+      buildNumber: 0,
+      forceUpdate: false,
+      changelog: '',
+      downloadUrl: '',
+    );
+    const same = AppVersionInfo(
+      latestVersion: '1.5.0',
+      buildNumber: 0,
+      forceUpdate: false,
+      changelog: '',
+      downloadUrl: '',
+    );
+    const older = AppVersionInfo(
+      latestVersion: '1.4.9',
+      buildNumber: 0,
+      forceUpdate: false,
+      changelog: '',
+      downloadUrl: '',
+    );
+    const installed = InstalledAppInfo(version: '1.5.0', buildNumber: 0);
+    expect(newer.isNewerThanInstalled(installed), isTrue);
+    expect(same.isNewerThanInstalled(installed), isFalse);
+    expect(older.isNewerThanInstalled(installed), isFalse);
+  });
+
+  test('build remote sama atau lebih kecil tidak dianggap pembaruan', () {
+    const remote = AppVersionInfo(
+      latestVersion: '2.0.0',
+      buildNumber: 25,
+      forceUpdate: true,
+      changelog: '',
+      downloadUrl: '',
+    );
+    const installed = InstalledAppInfo(version: '1.4.0', buildNumber: 25);
+    const olderRemote = AppVersionInfo(
+      latestVersion: '2.0.0',
+      buildNumber: 24,
+      forceUpdate: true,
+      changelog: '',
+      downloadUrl: '',
+    );
+    expect(remote.isNewerThanInstalled(installed), isFalse);
+    expect(olderRemote.isNewerThanInstalled(installed), isFalse);
+  });
+
+  test('guard stale menghentikan loop setelah percobaan instalasi', () async {
+    var installedBuild = 23;
+    var remoteBuild = 24;
+    final markers = MemoryUpdateMarkerStore();
+    final client = MockClient(
+      (_) async => http.Response(
+        jsonEncode({
+          'versionName': '1.5.0',
+          'versionCode': remoteBuild,
+          'apkUrl': '/api/mobile/apk/latest',
+          'forceUpdate': false,
+        }),
+        200,
+      ),
+    );
+    final service = AppUpdateService(
+      baseUrl: 'https://absensi.test',
+      client: client,
+      cacheDirectory: () async => directory,
+      installedLoader: () async => InstalledAppInfo(
+        version: '1.4.0',
+        buildNumber: installedBuild,
+      ),
+      markerStore: markers,
+    );
+
+    final first = await service.checkForUpdate();
+    expect(first, isNotNull);
+    expect(first!.staleArtifact, isFalse);
+
+    await service.recordInstallAttempt(
+      24,
+      installedBuild: 23,
+      versionName: '1.5.0',
+    );
+    final second = await service.checkForUpdate();
+    expect(second, isNotNull);
+    expect(second!.staleArtifact, isTrue);
+
+    // Build baru di server tetap boleh ditawarkan meski build lama stale.
+    remoteBuild = 25;
+    final next = await service.checkForUpdate();
+    expect(next, isNotNull);
+    expect(next!.staleArtifact, isFalse);
+
+    // Kembali ke build stale 24 lalu coba lagi secara manual.
+    remoteBuild = 24;
+    await service.recordInstallAttempt(
+      24,
+      installedBuild: 23,
+      versionName: '1.5.0',
+    );
+    expect((await service.checkForUpdate())!.staleArtifact, isTrue);
+    await service.clearInstallAttempt();
+    expect((await service.checkForUpdate())!.staleArtifact, isFalse);
+
+    // Setelah terpasang build 24, tidak ada pembaruan dan penanda dibersihkan.
+    installedBuild = 24;
+    expect(await service.checkForUpdate(), isNull);
+    expect(await markers.read(), isNull);
+  });
+
+  testWidgets('dialog stale menampilkan informasi jelas tanpa memicu unduh', (
+    tester,
+  ) async {
+    final service = buildService(
+      MockClient((_) async => http.Response('{}', 200)),
+      directory,
+    );
+    const result = AppUpdateResult(
+      info: release,
+      installed: InstalledAppInfo(version: '1.0.0', buildNumber: 1),
+      staleArtifact: true,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => UpdateAvailableDialog.show(
+              context,
+              service: service,
+              result: result,
+            ),
+            child: const Text('buka'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('buka'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Pembaruan belum terpasang'), findsOneWidget);
+    expect(find.byKey(const Key('update-stale-message')), findsOneWidget);
+    expect(find.byKey(const Key('update-stale-close')), findsOneWidget);
+    expect(find.byKey(const Key('update-stale-retry')), findsOneWidget);
+    expect(find.text('Unduh Pembaruan'), findsNothing);
+  });
 }

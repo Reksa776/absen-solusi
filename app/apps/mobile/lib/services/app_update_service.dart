@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
@@ -51,6 +52,33 @@ class AppVersionInfo {
 
   bool isNewerThan(int installedBuildNumber) =>
       buildNumber > installedBuildNumber;
+
+  /// Perbandingan utama memakai build number/versionCode. Bila salah satu
+  /// build number tidak tersedia, bandingkan versionName secara numerik.
+  bool isNewerThanInstalled(InstalledAppInfo installed) {
+    if (buildNumber > 0 && installed.buildNumber > 0) {
+      return buildNumber > installed.buildNumber;
+    }
+    return compareVersionNames(latestVersion, installed.version) > 0;
+  }
+}
+
+/// Membandingkan dua versionName numerik (mis. `1.5.1` vs `1.5.0`).
+int compareVersionNames(String left, String right) {
+  List<int> parts(String value) => value
+      .split(RegExp(r'[^0-9]+'))
+      .where((part) => part.isNotEmpty)
+      .map((part) => int.tryParse(part) ?? 0)
+      .toList(growable: false);
+  final a = parts(left);
+  final b = parts(right);
+  final length = a.length > b.length ? a.length : b.length;
+  for (var index = 0; index < length; index += 1) {
+    final x = index < a.length ? a[index] : 0;
+    final y = index < b.length ? b[index] : 0;
+    if (x != y) return x > y ? 1 : -1;
+  }
+  return 0;
 }
 
 /// Versi yang benar-benar terpasang di perangkat.
@@ -67,10 +95,69 @@ class InstalledAppInfo {
 }
 
 class AppUpdateResult {
-  const AppUpdateResult({required this.info, required this.installed});
+  const AppUpdateResult({
+    required this.info,
+    required this.installed,
+    this.staleArtifact = false,
+  });
 
   final AppVersionInfo info;
   final InstalledAppInfo installed;
+
+  /// True bila build yang baru dicoba dipasang tidak mengubah build terpasang.
+  /// APK di server kemungkinan masih memuat build lama (stale).
+  final bool staleArtifact;
+}
+
+/// Penanda lokal percobaan instalasi pembaruan.
+class UpdateAttemptState {
+  const UpdateAttemptState({
+    this.lastAttemptedBuild,
+    this.lastInstalledBuild,
+    this.lastAttemptedVersion,
+  });
+
+  final int? lastAttemptedBuild;
+  final int? lastInstalledBuild;
+  final String? lastAttemptedVersion;
+}
+
+/// Penyimpanan penanda percobaan update; implementasi nyata memakai
+/// `flutter_secure_storage`, implementasi memori dipakai pengujian.
+abstract class UpdateMarkerStore {
+  Future<String?> read();
+  Future<void> write(String value);
+  Future<void> delete();
+}
+
+class SecureUpdateMarkerStore implements UpdateMarkerStore {
+  SecureUpdateMarkerStore({FlutterSecureStorage? storage})
+    : _storage = storage ?? const FlutterSecureStorage();
+
+  static const _key = 'absensi.update.attempt.v1';
+  final FlutterSecureStorage _storage;
+
+  @override
+  Future<String?> read() => _storage.read(key: _key);
+
+  @override
+  Future<void> write(String value) => _storage.write(key: _key, value: value);
+
+  @override
+  Future<void> delete() => _storage.delete(key: _key);
+}
+
+class MemoryUpdateMarkerStore implements UpdateMarkerStore {
+  String? _value;
+
+  @override
+  Future<String?> read() async => _value;
+
+  @override
+  Future<void> write(String value) async => _value = value;
+
+  @override
+  Future<void> delete() async => _value = null;
 }
 
 class AppUpdateException implements Exception {
@@ -114,9 +201,13 @@ class AppUpdateService {
     String? fallbackBaseUrl,
     List<String>? candidateBaseUrls,
     Future<Directory> Function()? cacheDirectory,
+    Future<InstalledAppInfo> Function()? installedLoader,
+    UpdateMarkerStore? markerStore,
     this.requestTimeout = const Duration(seconds: 12),
   }) : _client = client ?? http.Client(),
-       _cacheDirectory = cacheDirectory ?? getTemporaryDirectory {
+       _cacheDirectory = cacheDirectory ?? getTemporaryDirectory,
+       _installedLoader = installedLoader ?? _platformInstalled,
+       _markers = markerStore ?? _defaultMarkerStore() {
     final raw = <String>[];
     if (candidateBaseUrls != null) {
       raw.addAll(candidateBaseUrls);
@@ -144,6 +235,8 @@ class AppUpdateService {
 
   final http.Client _client;
   final Future<Directory> Function() _cacheDirectory;
+  final Future<InstalledAppInfo> Function() _installedLoader;
+  final UpdateMarkerStore _markers;
   final Duration requestTimeout;
   final List<String> _bases = [];
 
@@ -165,7 +258,7 @@ class AppUpdateService {
     ];
   }
 
-  Future<InstalledAppInfo> installed() async {
+  static Future<InstalledAppInfo> _platformInstalled() async {
     try {
       final info = await PackageInfo.fromPlatform();
       return InstalledAppInfo(
@@ -177,6 +270,17 @@ class AppUpdateService {
       return InstalledAppInfo.unknown;
     }
   }
+
+  /// Platform channel secure storage tidak pernah menjawab di lingkungan test,
+  /// jadi test memakai penyimpanan memori kecuali injeksi eksplisit diberikan.
+  static UpdateMarkerStore _defaultMarkerStore() {
+    final isTest =
+        const bool.fromEnvironment('FLUTTER_TEST') ||
+        Platform.environment.containsKey('FLUTTER_TEST');
+    return isTest ? MemoryUpdateMarkerStore() : SecureUpdateMarkerStore();
+  }
+
+  Future<InstalledAppInfo> installed() => _installedLoader();
 
   /// Mencoba API_PUBLIC_URL lalu API_LOCAL_URL (urutan kandidat) saat
   /// endpoint sebelumnya gagal jaringan/timeout atau berstatus non-200/201.
@@ -227,8 +331,84 @@ class AppUpdateService {
   Future<AppUpdateResult?> checkForUpdate() async {
     final installedInfo = await installed();
     final latestInfo = await latest();
-    if (!latestInfo.isNewerThan(installedInfo.buildNumber)) return null;
-    return AppUpdateResult(info: latestInfo, installed: installedInfo);
+    if (!latestInfo.isNewerThanInstalled(installedInfo)) {
+      // Build remote <= build terpasang: pembaruan selesai atau tidak relevan.
+      await _safeDeleteAttempt();
+      return null;
+    }
+    final state = await _readAttemptState();
+    final lastAttempted = state?.lastAttemptedBuild;
+    final stale =
+        lastAttempted != null &&
+        lastAttempted == latestInfo.buildNumber &&
+        installedInfo.buildNumber < latestInfo.buildNumber;
+    return AppUpdateResult(
+      info: latestInfo,
+      installed: installedInfo,
+      staleArtifact: stale,
+    );
+  }
+
+  /// Simpan build yang sedang dicoba dipasang sebelum installer dibuka.
+  Future<void> recordInstallAttempt(
+    int buildNumber, {
+    int? installedBuild,
+    String? versionName,
+  }) async {
+    try {
+      var previousInstalled = installedBuild;
+      if (previousInstalled == null) {
+        try {
+          previousInstalled = (await installed()).buildNumber;
+        } catch (_) {
+          previousInstalled = null;
+        }
+      }
+      await _markers.write(
+        jsonEncode({
+          'lastAttemptedBuild': buildNumber,
+          'lastInstalledBuild': previousInstalled,
+          'lastAttemptedVersion': versionName,
+        }),
+      );
+    } catch (_) {
+      // Penanda opsional; kegagalan penyimpanan tidak boleh menghalangi unduh.
+    }
+  }
+
+  /// Pengguna memilih mencoba ulang secara manual dari dialog stale/loop.
+  Future<void> clearInstallAttempt() => _safeDeleteAttempt();
+
+  Future<void> _safeDeleteAttempt() async {
+    try {
+      await _markers.delete();
+    } catch (_) {
+      // Abaikan kegagalan penyimpanan penanda.
+    }
+  }
+
+  Future<UpdateAttemptState?> _readAttemptState() async {
+    try {
+      final raw = await _markers.read();
+      if (raw == null || raw.isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) return null;
+      int? asInt(Object? value) {
+        if (value is int) return value;
+        if (value is String) return int.tryParse(value);
+        return null;
+      }
+
+      return UpdateAttemptState(
+        lastAttemptedBuild: asInt(decoded['lastAttemptedBuild']),
+        lastInstalledBuild: asInt(decoded['lastInstalledBuild']),
+        lastAttemptedVersion: decoded['lastAttemptedVersion'] is String
+            ? decoded['lastAttemptedVersion'] as String
+            : null,
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   Uri downloadUri(AppVersionInfo info) {

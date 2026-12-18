@@ -23,7 +23,7 @@ class UpdateAvailableDialog extends StatefulWidget {
   }) {
     return showDialog<void>(
       context: context,
-      barrierDismissible: !result.info.forceUpdate,
+      barrierDismissible: result.staleArtifact || !result.info.forceUpdate,
       builder: (_) => UpdateAvailableDialog(service: service, result: result),
     );
   }
@@ -38,9 +38,23 @@ class _UpdateAvailableDialogState extends State<UpdateAvailableDialog> {
   bool _downloading = false;
   String? _error;
   AppUpdateCancelToken? _cancel;
+  late bool _stale = widget.result.staleArtifact;
 
   AppVersionInfo get _info => widget.result.info;
   InstalledAppInfo get _installed => widget.result.installed;
+
+  /// Setelah pengguna memilih mencoba ulang secara manual, penanda dihapus dan
+  /// dialog kembali ke tampilan pembaruan normal. Tidak pernah memicu unduh
+  /// atau install secara otomatis.
+  Future<void> _retryAfterStale() async {
+    await widget.service.clearInstallAttempt();
+    if (!mounted) return;
+    setState(() {
+      _stale = false;
+      _file = null;
+      _error = null;
+    });
+  }
 
   Future<void> _start() async {
     final existing = _file;
@@ -85,6 +99,11 @@ class _UpdateAvailableDialogState extends State<UpdateAvailableDialog> {
   }
 
   Future<void> _openInstaller(File file) async {
+    await widget.service.recordInstallAttempt(
+      _info.buildNumber,
+      installedBuild: _installed.buildNumber,
+      versionName: _info.latestVersion,
+    );
     final result = await OpenFilex.open(
       file.path,
       type: 'application/vnd.android.package-archive',
@@ -98,8 +117,126 @@ class _UpdateAvailableDialogState extends State<UpdateAvailableDialog> {
     });
   }
 
+  Widget _buildStaleDialog(BuildContext context) {
+    return PopScope(
+      canPop: true,
+      child: AlertDialog(
+        backgroundColor: AppColors.surface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: const BorderSide(color: AppColors.line),
+        ),
+        title: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: AppColors.yellowSoft,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: AppColors.yellowLine),
+              ),
+              child: const Icon(
+                Icons.report_problem_outlined,
+                size: 20,
+                color: AppColors.yellowInk,
+              ),
+            ),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: Text(
+                'Pembaruan belum terpasang',
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.3,
+                  color: AppColors.ink,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Versi di server: ${_info.latestVersion} · build ${_info.buildNumber}',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.ink,
+                    fontFeatures: tabularFigures,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Terpasang: ${_installed.version} · build ${_installed.buildNumber}',
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: AppColors.muted,
+                    fontFeatures: tabularFigures,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppColors.yellowSoft,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppColors.yellowLine),
+                  ),
+                  child: Text(
+                    'Unduhan build ${_info.buildNumber} sebelumnya sudah dicoba, '
+                    'tetapi versi terpasang tidak berubah. Berkas APK di server '
+                    'kemungkinan masih memuat build lama, sehingga pembaruan '
+                    'otomatis dihentikan agar tidak berulang. Hubungi admin untuk '
+                    'mengunggah ulang APK dengan build yang benar, lalu pilih '
+                    'Coba Lagi.',
+                    key: const Key('update-stale-message'),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      height: 1.45,
+                      color: AppColors.ink,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            key: const Key('update-stale-close'),
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Tutup'),
+          ),
+          FilledButton(
+            key: const Key('update-stale-retry'),
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.green,
+              foregroundColor: Colors.white,
+              minimumSize: const Size(112, 44),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            onPressed: _retryAfterStale,
+            child: const Text('Coba Lagi'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_stale) return _buildStaleDialog(context);
     final forced = _info.forceUpdate;
     final percent = ((_progress ?? 0) * 100).clamp(0, 100).round();
 
