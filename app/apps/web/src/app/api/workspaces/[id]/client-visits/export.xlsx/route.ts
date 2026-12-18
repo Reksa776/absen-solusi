@@ -146,6 +146,7 @@ export async function GET(
       from: from ?? undefined,
       to: to ?? undefined,
       memberId: url.searchParams.get("memberId") ?? undefined,
+      validationStatus: url.searchParams.get("status") ?? undefined,
     });
     const rows = data.rows;
 

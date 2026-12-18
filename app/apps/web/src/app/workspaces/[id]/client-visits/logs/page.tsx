@@ -27,6 +27,7 @@ export default async function ClientVisitLogsPage({
   const exportQuery = new URLSearchParams();
   if (query.from) exportQuery.set("from", query.from);
   if (query.to) exportQuery.set("to", query.to);
+  if (query.status) exportQuery.set("status", query.status);
 
   return (
     <main className="page">

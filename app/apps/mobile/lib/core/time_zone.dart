@@ -34,3 +34,35 @@ String indonesiaZoneLabel(String? zoneName) => switch (zoneName) {
   'Asia/Jayapura' => 'WIT',
   _ => zoneName?.trim().isNotEmpty == true ? zoneName!.trim() : 'WIB',
 };
+
+DateTime dateTimeFromZone(DateTime civilTime, String? zoneName) {
+  if (!_timeZonesInitialized) {
+    tz_data.initializeTimeZones();
+    _timeZonesInitialized = true;
+  }
+  try {
+    final zone = tz.getLocation(
+      zoneName?.trim().isNotEmpty == true ? zoneName!.trim() : 'Asia/Jakarta',
+    );
+    return tz.TZDateTime(
+      zone,
+      civilTime.year,
+      civilTime.month,
+      civilTime.day,
+      civilTime.hour,
+      civilTime.minute,
+      civilTime.second,
+      civilTime.millisecond,
+      civilTime.microsecond,
+    ).toUtc();
+  } on tz.LocationNotFoundException {
+    return DateTime.utc(
+      civilTime.year,
+      civilTime.month,
+      civilTime.day,
+      civilTime.hour,
+      civilTime.minute,
+      civilTime.second,
+    );
+  }
+}

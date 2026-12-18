@@ -27,7 +27,7 @@ export default async function MembersPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ offset?: string }>;
+  searchParams: Promise<{ offset?: string; created?: string }>;
 }) {
   const { id } = await params;
   const query = await searchParams;
@@ -79,7 +79,15 @@ export default async function MembersPage({
             {ctx.roleKeys.join(", ") || "—"}
           </p>
         </div>
+        {ctx.permissions.includes("member.invite") ? (
+          <a className="btn btn--primary" href={`/workspaces/${id}/members/new`}>
+            Tambah karyawan
+          </a>
+        ) : null}
       </div>
+      {query.created === "1" ? (
+        <p role="status" className="notice">Akun karyawan berhasil dibuat.</p>
+      ) : null}
       <MemberAdmin
         workspaceId={id}
         currentMemberId={ctx.memberId}
@@ -87,7 +95,7 @@ export default async function MembersPage({
         offices={offices}
         divisions={divisions}
         positions={positions}
-        canInvite={ctx.permissions.includes("member.invite")}
+        canInvite={false}
         canAssignOffice={canAssignOffice}
         canManageOrganization={canManageOrganization}
         canResetPassword={ctx.permissions.includes("member.manage")}

@@ -1176,11 +1176,20 @@ export async function listWorkspaceClientVisitExportRows(input: {
   from?: string | undefined;
   to?: string | undefined;
   memberId?: string | undefined;
+  validationStatus?: string | undefined;
 }): Promise<ClientVisitExportData> {
   assertAttendanceRead(input.ctx);
   assertWorkspaceReadClaim(input.ctx, input.workspaceId);
   const from = input.from ? parseReportDay(input.from, "from") : undefined;
   const to = input.to ? parseReportDay(input.to, "to") : undefined;
+  const status = input.validationStatus?.trim().toUpperCase();
+  if (
+    status &&
+    status !== "ALL" &&
+    !(CLIENT_VISIT_VALIDATION_STATUSES as readonly string[]).includes(status)
+  ) {
+    throw new HttpError(400, "INVALID_STATUS", "Status validasi tidak valid");
+  }
   if (from && to && from.getTime() > to.getTime()) {
     throw new HttpError(400, "INVALID_DATE_RANGE", "Rentang tanggal tidak valid");
   }
@@ -1197,6 +1206,7 @@ export async function listWorkspaceClientVisitExportRows(input: {
               }
             : {}),
           ...(input.memberId ? { memberId: input.memberId } : {}),
+          ...(status && status !== "ALL" ? { validationStatus: status } : {}),
         },
         include: {
           client: { select: { name: true } },

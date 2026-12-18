@@ -227,6 +227,13 @@ textarea {
   font-variant-numeric: tabular-nums;
 }
 
+.nav-group-count--pending {
+  border-color: var(--yellow-300, #fde047);
+  background: var(--yellow-100, #fef9c3);
+  color: var(--yellow-900, #422006);
+  font-weight: 700;
+}
+
 .nav-chevron {
   width: 0.45rem;
   height: 0.45rem;
@@ -1039,6 +1046,53 @@ table.data {
   border: 1px solid var(--line);
   border-radius: 16px;
   box-shadow: 0 3px 10px rgb(15 23 42 / 4%);
+}
+
+.employee-create {
+  display: grid;
+  gap: 1rem;
+}
+
+.employee-create-section {
+  padding: 1.25rem;
+  border-radius: 18px;
+}
+
+.employee-section-head {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+  padding-bottom: 0.8rem;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.employee-section-head .section-title,
+.employee-section-head .section-note {
+  margin: 0;
+}
+
+.employee-section-icon {
+  display: grid;
+  place-items: center;
+  width: 2.35rem;
+  height: 2.35rem;
+  flex: 0 0 auto;
+  border: 1px solid var(--green-200);
+  border-radius: 12px;
+  background: var(--green-100);
+  color: var(--green-800);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.employee-form-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.85rem;
+  padding-bottom: 1.5rem;
 }
 
 .form-grid {

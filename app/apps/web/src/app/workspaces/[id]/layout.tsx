@@ -3,8 +3,8 @@ import type { ReactNode } from "react";
 
 import {
   getCompanyProfile,
+  getPendingApprovalCounts,
   listMyNotifications,
-  listWorkspaceWfh,
 } from "@absensi/auth";
 
 import { requirePagePermission } from "@/lib/page-auth";
@@ -29,13 +29,10 @@ export default async function WorkspaceLayout({
   const { id } = await params;
   const { ctx, user, workspaces } = await requirePagePermission();
   if (!ctx || ctx.tenantId !== id) redirect("/workspaces?error=forbidden");
-  const canReviewWfh = ctx.permissions.includes("correction.review");
-  const [inbox, company, wfhPending] = await Promise.all([
+  const [inbox, company, pendingApprovals] = await Promise.all([
     listMyNotifications({ ctx, limit: 1 }),
     getCompanyProfile({ ctx, workspaceId: id }),
-    canReviewWfh
-      ? listWorkspaceWfh({ ctx, workspaceId: id, status: "PENDING" })
-      : Promise.resolve([]),
+    getPendingApprovalCounts({ ctx, workspaceId: id }),
   ]);
   const workspaceName =
     workspaces.find((workspace) => workspace.id === id)?.name ?? "Workspace";
@@ -48,7 +45,7 @@ export default async function WorkspaceLayout({
       permissions={ctx.permissions}
       userEmail={user.email}
       unreadCount={inbox.unreadCount}
-      wfhPending={wfhPending.length}
+      pendingApprovals={pendingApprovals}
       todayLabel={DATE_FORMAT.format(new Date())}
     >
       {children}

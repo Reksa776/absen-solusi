@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { BrandMark } from "@/components/brand-mark";
+import type { PendingApprovalCounts } from "@absensi/auth";
 
 type NavItem = { slug: string; label: string; permission: string };
 type NavGroup = { label: string; items: NavItem[] };
@@ -228,7 +229,7 @@ export function WorkspaceSidebar({
   logoUrl,
   permissions,
   userEmail,
-  wfhPending = 0,
+  pendingApprovals,
   open = false,
   onClose,
 }: {
@@ -237,7 +238,7 @@ export function WorkspaceSidebar({
   logoUrl?: string | null | undefined;
   permissions: readonly string[];
   userEmail: string;
-  wfhPending?: number;
+  pendingApprovals: PendingApprovalCounts;
   open?: boolean;
   onClose?: () => void;
 }) {
@@ -343,6 +344,15 @@ export function WorkspaceSidebar({
           const open = openGroups.has(entry.label);
           const active = entry.items.some((item) => `${base}/${item.slug}` === activeHref);
           const panelId = `nav-panel-${entry.label.replaceAll(" ", "-").toLowerCase()}`;
+          const pendingCount = entry.label === "Kehadiran"
+            ? pendingApprovals.attendance
+            : entry.label === "Lembur"
+              ? pendingApprovals.overtime
+              : entry.label === "Izin"
+                ? pendingApprovals.permits
+                : entry.label === "Cuti"
+                  ? pendingApprovals.leave
+                  : 0;
           return (
             <div key={entry.label} className="nav-group">
               <button
@@ -354,7 +364,14 @@ export function WorkspaceSidebar({
               >
                 <span>{entry.label}</span>
                 <span style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem" }}>
-                  <span className="nav-group-count">{entry.items.length}</span>
+                  {pendingCount > 0 ? (
+                    <span
+                      className="nav-group-count nav-group-count--pending"
+                      aria-label={`${pendingCount} data menunggu persetujuan`}
+                    >
+                      {pendingCount}
+                    </span>
+                  ) : null}
                   <span className="nav-chevron" aria-hidden="true" />
                 </span>
               </button>
@@ -375,14 +392,6 @@ export function WorkspaceSidebar({
                             className="nav-link"
                           >
                             <span>{item.label}</span>
-                            {item.slug === "wfh" && wfhPending > 0 ? (
-                              <span
-                                className="nav-badge"
-                                aria-label={`${wfhPending} pengajuan menunggu`}
-                              >
-                                {wfhPending}
-                              </span>
-                            ) : null}
                             {activeHref === href ? (
                               <span className="nav-dot" aria-hidden="true" />
                             ) : null}

@@ -899,7 +899,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<void> _openCorrection() async {
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute<bool>(
-        builder: (_) => CorrectionFormScreen(auth: widget.auth),
+        builder: (_) => CorrectionFormScreen(
+          auth: widget.auth,
+          timezone: _schedule?.timezone ?? _office?.timezone ?? 'Asia/Jakarta',
+        ),
       ),
     );
     if (saved == true && mounted) await _load();

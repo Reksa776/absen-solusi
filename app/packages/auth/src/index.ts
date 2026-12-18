@@ -883,3 +883,7 @@ export {
   type OvertimeScheduleSummary,
   type OvertimeBreakdown,
 } from "./overtime-operations.js";
+export {
+  getPendingApprovalCounts,
+  type PendingApprovalCounts,
+} from "./approval-counts.js";

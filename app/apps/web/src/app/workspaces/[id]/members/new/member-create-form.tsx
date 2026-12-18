@@ -1,0 +1,330 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useState, type FormEvent } from "react";
+
+const CSRF_COOKIE = "aos_csrf";
+const PASSWORD_MIN_LENGTH = 12;
+const PROVINCES = [
+  "Aceh", "Sumatera Utara", "Sumatera Barat", "Riau", "Kepulauan Riau",
+  "Jambi", "Sumatera Selatan", "Kepulauan Bangka Belitung", "Bengkulu", "Lampung",
+  "DKI Jakarta", "Jawa Barat", "Banten", "Jawa Tengah", "DI Yogyakarta", "Jawa Timur",
+  "Bali", "Nusa Tenggara Barat", "Nusa Tenggara Timur", "Kalimantan Barat",
+  "Kalimantan Tengah", "Kalimantan Selatan", "Kalimantan Timur", "Kalimantan Utara",
+  "Sulawesi Utara", "Gorontalo", "Sulawesi Tengah", "Sulawesi Barat",
+  "Sulawesi Selatan", "Sulawesi Tenggara", "Maluku", "Maluku Utara",
+  "Papua", "Papua Barat", "Papua Selatan", "Papua Tengah", "Papua Pegunungan", "Papua Barat Daya",
+];
+
+type FormValues = Record<string, string>;
+type DivisionOption = { id: string; name: string };
+type PositionOption = {
+  id: string;
+  name: string;
+  divisionId: string | null;
+  divisionName: string | null;
+};
+type OfficeOption = { id: string; name: string };
+
+const INITIAL: FormValues = {
+  name: "", email: "", password: "", confirmPassword: "", status: "ACTIVE",
+  birthPlace: "", birthDate: "", gender: "", bloodType: "", maritalStatus: "",
+  religion: "", motherName: "", identityType: "", identityNumber: "",
+  identityAddress: "", identityProvince: "", identityCity: "", domicileAddress: "",
+  domicileProvince: "", domicileCity: "", phone: "", timeZone: "Asia/Jakarta", notes: "",
+  educationLevel: "", educationMajor: "", educationInstitution: "", graduationYear: "",
+  employeeNumber: "", employmentType: "", joinedAt: "", leaveAccrualStartDate: "",
+  leaveBalance: "", leaveEndsAt: "", divisionId: "", positionId: "", officeId: "",
+};
+
+function readCookie(name: string): string | null {
+  const match = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
+  return match ? decodeURIComponent(match[1] ?? "") : null;
+}
+
+async function csrfToken(): Promise<string> {
+  const existing = readCookie(CSRF_COOKIE);
+  if (existing) return existing;
+  const response = await fetch("/api/auth/csrf", { credentials: "same-origin" });
+  const body = (await response.json()) as { csrfToken?: string };
+  if (!body.csrfToken) throw new Error("CSRF token tidak tersedia");
+  return body.csrfToken;
+}
+
+export function MemberCreateForm({
+  workspaceId,
+  divisions,
+  positions,
+  offices,
+  canManageOrganization,
+  canAssignOffice,
+}: {
+  workspaceId: string;
+  divisions: DivisionOption[];
+  positions: PositionOption[];
+  offices: OfficeOption[];
+  canManageOrganization: boolean;
+  canAssignOffice: boolean;
+}) {
+  const router = useRouter();
+  const [form, setForm] = useState(INITIAL);
+  const [sameAddress, setSameAddress] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  function set(field: string, value: string) {
+    setForm((current) => ({ ...current, [field]: value }));
+  }
+
+  function field(
+    name: string,
+    label: string,
+    type = "text",
+    required = false,
+    hint?: string,
+  ) {
+    return (
+      <label className="field" key={name}>
+        {label}{required ? " *" : ""}
+        <input
+          type={type}
+          required={required}
+          value={form[name] ?? ""}
+          onChange={(event) => set(name, event.target.value)}
+          autoComplete={name === "email" ? "email" : name === "password" ? "new-password" : undefined}
+        />
+        {hint ? <small className="field-hint">{hint}</small> : null}
+      </label>
+    );
+  }
+
+  function select(
+    name: string,
+    label: string,
+    options: Array<{ value: string; label: string }>,
+    required = false,
+  ) {
+    return (
+      <label className="field" key={name}>
+        {label}{required ? " *" : ""}
+        <select
+          required={required}
+          value={form[name] ?? ""}
+          onChange={(event) => set(name, event.target.value)}
+        >
+          <option value="">Pilih {label.toLowerCase()}</option>
+          {options.map((option) => (
+            <option key={option.value} value={option.value}>{option.label}</option>
+          ))}
+        </select>
+      </label>
+    );
+  }
+
+  function address(name: string, label: string) {
+    return (
+      <label className="field field--wide" key={name}>
+        {label}
+        <textarea rows={2} value={form[name] ?? ""} onChange={(event) => set(name, event.target.value)} />
+      </label>
+    );
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    if (form.password.length < PASSWORD_MIN_LENGTH) {
+      setError(`Kata sandi minimal ${PASSWORD_MIN_LENGTH} karakter.`);
+      return;
+    }
+    if (form.password !== form.confirmPassword) {
+      setError("Ulang kata sandi belum sama.");
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const token = await csrfToken();
+      const response = await fetch(`/api/workspaces/${workspaceId}/members/direct`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json", "x-csrf-token": token },
+        body: JSON.stringify({
+          name: form.name,
+          email: form.email,
+          password: form.password,
+          status: form.status,
+          joinedAt: form.joinedAt || null,
+          officeId: form.officeId || null,
+          divisionId: form.divisionId || null,
+          positionId: form.positionId || null,
+          profile: {
+            employeeNumber: form.employeeNumber,
+            birthPlace: form.birthPlace,
+            birthDate: form.birthDate || null,
+            gender: form.gender,
+            bloodType: form.bloodType,
+            maritalStatus: form.maritalStatus,
+            religion: form.religion,
+            motherName: form.motherName,
+            identityType: form.identityType,
+            identityNumber: form.identityNumber,
+            identityAddress: form.identityAddress,
+            identityProvince: form.identityProvince,
+            identityCity: form.identityCity,
+            domicileAddress: form.domicileAddress,
+            domicileProvince: form.domicileProvince,
+            domicileCity: form.domicileCity,
+            phone: form.phone,
+            timeZone: form.timeZone,
+            notes: form.notes,
+            educationLevel: form.educationLevel,
+            educationMajor: form.educationMajor,
+            educationInstitution: form.educationInstitution,
+            graduationYear: form.graduationYear || null,
+            employmentType: form.employmentType,
+            leaveAccrualStartDate: form.leaveAccrualStartDate || null,
+            leaveBalance: form.leaveBalance || null,
+            leaveEndsAt: form.leaveEndsAt || null,
+          },
+        }),
+      });
+      const body = (await response.json().catch(() => ({}))) as {
+        error?: { message?: string };
+      };
+      if (!response.ok) throw new Error(body.error?.message ?? "Akun karyawan gagal dibuat.");
+      router.push(`/workspaces/${workspaceId}/members?created=1`);
+      router.refresh();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Tidak dapat menghubungi server.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const positionsForDivision = positions.filter(
+    (position) => !form.divisionId || !position.divisionId || position.divisionId === form.divisionId,
+  );
+
+  return (
+    <form className="employee-create" onSubmit={(event) => void submit(event)}>
+      <section className="form-card employee-create-section">
+        <header className="employee-section-head">
+          <span className="employee-section-icon" aria-hidden="true">01</span>
+          <div><h2 className="section-title">Data pribadi</h2><p className="section-note">Identitas dasar karyawan</p></div>
+        </header>
+        <div className="form-grid">
+          {field("name", "Nama lengkap", "text", true)}
+          {field("birthPlace", "Tempat lahir")}
+          {field("birthDate", "Tanggal lahir", "date")}
+          {select("gender", "Jenis kelamin", [
+            { value: "MALE", label: "Laki-laki" }, { value: "FEMALE", label: "Perempuan" },
+          ], true)}
+          {select("bloodType", "Golongan darah", ["A", "B", "AB", "O"].map((value) => ({ value, label: value })))}
+          {select("maritalStatus", "Status perkawinan", [
+            "Belum menikah", "Menikah", "Cerai hidup", "Cerai mati",
+          ].map((value) => ({ value, label: value })))}
+          {select("religion", "Agama", [
+            "Islam", "Kristen", "Katolik", "Hindu", "Buddha", "Konghucu", "Lainnya",
+          ].map((value) => ({ value, label: value })))}
+          {field("motherName", "Nama ibu kandung")}
+          {select("identityType", "Jenis identitas", [
+            "KTP", "SIM", "Paspor", "KITAS", "Lainnya",
+          ].map((value) => ({ value, label: value })))}
+          {field("identityNumber", "Nomor identitas")}
+          {address("identityAddress", "Alamat KTP")}
+          {field("identityProvince", "Provinsi KTP", "text", false, "Contoh: Jawa Barat")}
+          {field("identityCity", "Kabupaten / kota KTP")}
+          {address("domicileAddress", "Alamat domisili")}
+          <label className="field field--check field--wide">
+            <input
+              type="checkbox"
+              checked={sameAddress}
+              onChange={(event) => {
+                const checked = event.target.checked;
+                setSameAddress(checked);
+                if (checked) {
+                  setForm((current) => ({
+                    ...current,
+                    domicileAddress: current.identityAddress,
+                    domicileProvince: current.identityProvince,
+                    domicileCity: current.identityCity,
+                  }));
+                }
+              }}
+            />
+            Sama dengan alamat KTP
+          </label>
+          {field("domicileProvince", "Provinsi domisili")}
+          {field("domicileCity", "Kabupaten / kota domisili")}
+          {field("phone", "Nomor telepon", "tel")}
+          {select("timeZone", "Zona waktu", [
+            { value: "Asia/Jakarta", label: "WIB (UTC+7)" },
+            { value: "Asia/Makassar", label: "WITA (UTC+8)" },
+            { value: "Asia/Jayapura", label: "WIT (UTC+9)" },
+          ], true)}
+          <label className="field field--wide">Catatan<textarea rows={3} value={form.notes} onChange={(event) => set("notes", event.target.value)} /></label>
+        </div>
+      </section>
+
+      <section className="form-card employee-create-section">
+        <header className="employee-section-head">
+          <span className="employee-section-icon" aria-hidden="true">02</span>
+          <div><h2 className="section-title">Pendidikan terakhir</h2><p className="section-note">Riwayat pendidikan karyawan</p></div>
+        </header>
+        <div className="form-grid">
+          {select("educationLevel", "Jenjang pendidikan", ["SD", "SMP", "SMA / SMK", "D1", "D2", "D3", "D4", "S1", "S2", "S3"].map((value) => ({ value, label: value })))}
+          {field("educationMajor", "Jurusan")}
+          {field("educationInstitution", "Nama institusi pendidikan")}
+          {field("graduationYear", "Tahun lulus", "number")}
+        </div>
+      </section>
+
+      <section className="form-card employee-create-section">
+        <header className="employee-section-head">
+          <span className="employee-section-icon" aria-hidden="true">03</span>
+          <div><h2 className="section-title">Kepegawaian</h2><p className="section-note">Nomor induk, penempatan, dan cuti</p></div>
+        </header>
+        <div className="form-grid">
+          {field("employeeNumber", "Nomor induk karyawan", "text", true)}
+          {select("employmentType", "Status kerja", [
+            "Tetap", "Kontrak", "Paruh waktu", "Magang", "Freelance",
+          ].map((value) => ({ value, label: value })))}
+          {canManageOrganization ? select("positionId", "Jabatan", positionsForDivision.map((item) => ({ value: item.id, label: item.name })) ) : null}
+          {canManageOrganization ? select("divisionId", "Divisi", divisions.map((item) => ({ value: item.id, label: item.name }))) : null}
+          {canAssignOffice ? select("officeId", "Lokasi kehadiran", offices.map((item) => ({ value: item.id, label: item.name }))) : null}
+          {field("joinedAt", "Tanggal mulai bekerja", "date")}
+          {select("status", "Status akun", [
+            { value: "ACTIVE", label: "Aktif" }, { value: "INACTIVE", label: "Nonaktif" },
+          ], true)}
+          {field("leaveAccrualStartDate", "Tanggal mulai mendapat cuti", "date")}
+          {field("leaveBalance", "Sisa cuti (hari)", "number")}
+          {field("leaveEndsAt", "Tanggal cuti berakhir", "date")}
+        </div>
+      </section>
+
+      <section className="form-card employee-create-section">
+        <header className="employee-section-head">
+          <span className="employee-section-icon" aria-hidden="true">04</span>
+          <div><h2 className="section-title">Akun masuk aplikasi mobile</h2><p className="section-note">Email dan kata sandi awal untuk karyawan</p></div>
+        </header>
+        <div className="form-grid">
+          {field("email", "Email", "email", true)}
+          {field("password", "Kata sandi", "password", true, `Minimal ${PASSWORD_MIN_LENGTH} karakter`)}
+          {field("confirmPassword", "Ulang kata sandi", "password", true)}
+        </div>
+      </section>
+
+      {error ? <p role="alert" className="alert">{error}</p> : null}
+      <div className="employee-form-actions">
+        <button type="submit" className="btn btn--primary" disabled={busy}>
+          {busy ? "Menyimpan…" : "Buat akun karyawan"}
+        </button>
+        <span className="section-note">Karyawan dibuat dengan role standar karyawan.</span>
+      </div>
+      <datalist id="employee-provinces">
+        {PROVINCES.map((province) => <option value={province} key={province} />)}
+      </datalist>
+    </form>
+  );
+}

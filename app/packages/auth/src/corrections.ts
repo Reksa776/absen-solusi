@@ -12,7 +12,8 @@ import {
 
 import { assertApprovalActor, resolveApprovalStep } from "./approvals.js";
 import { HttpError } from "./http.js";
-import { createInAppNotification } from "./inbox.js";
+import { createInAppNotification, notifyWorkspaceApprovers } from "./inbox.js";
+import { logger } from "./logger.js";
 import { sendPushNotificationToMember } from "./push-notifications.js";
 import { assertWorkspaceReadClaim } from "./workspaces.js";
 import {
@@ -99,7 +100,7 @@ async function memberTimezone(
     });
     officeTimezone = office?.timezone ?? null;
   }
-  return assignment?.workPattern.timezone ?? officeTimezone ?? "UTC";
+  return assignment?.workPattern.timezone ?? officeTimezone ?? "Asia/Jakarta";
 }
 
 function normalizeReason(value: string): string {
@@ -471,6 +472,28 @@ export async function submitCorrection(
       committed = true;
       return toSummary(created);
     });
+    if (result.status === "PENDING") {
+      try {
+        await withTenant(input.ctx, (db) =>
+          db.$transaction((tx) =>
+            notifyWorkspaceApprovers(tx, {
+              tenantId: input.ctx.tenantId,
+              excludeMemberId: input.ctx.memberId,
+              type: "CORRECTION_REQUESTED",
+              title: "Pengajuan revisi kehadiran baru",
+              body: `${requestType === "CHECK_IN" ? "Revisi jam masuk" : "Revisi jam pulang"} diajukan untuk ${requestedTimestamp.toISOString().slice(0, 10)}.`,
+              linkUrl: `/workspaces/${input.ctx.tenantId}/corrections`,
+            }),
+          ),
+        );
+      } catch (error) {
+        logger.error("Failed to notify approvers about attendance correction", {
+          tenantId: input.ctx.tenantId,
+          correctionId,
+          error,
+        });
+      }
+    }
     return result;
   } finally {
     if (stored && !committed) {

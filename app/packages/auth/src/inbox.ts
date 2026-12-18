@@ -55,6 +55,48 @@ export async function createInAppNotification(
   return toSummary(row);
 }
 
+export async function notifyWorkspaceApprovers(
+  tx: Prisma.TransactionClient,
+  input: {
+    tenantId: string;
+    excludeMemberId?: string;
+    type: string;
+    title: string;
+    body: string;
+    linkUrl: string;
+  },
+): Promise<void> {
+  const roleRows = await tx.rolePermission.findMany({
+    where: { tenantId: input.tenantId, permissionKey: "correction.review" },
+    select: { roleId: true },
+  });
+  const roleIds = roleRows.map((row) => row.roleId);
+  if (roleIds.length === 0) return;
+  const assignments = await tx.memberRole.findMany({
+    where: {
+      tenantId: input.tenantId,
+      roleId: { in: roleIds },
+      member: { status: "ACTIVE" },
+    },
+    select: { memberId: true },
+  });
+  const memberIds = [...new Set(assignments.map((row) => row.memberId))].filter(
+    (memberId) => memberId !== input.excludeMemberId,
+  );
+  await Promise.all(
+    memberIds.map((memberId) =>
+      createInAppNotification(tx, {
+        tenantId: input.tenantId,
+        memberId,
+        type: input.type,
+        title: input.title,
+        body: input.body,
+        linkUrl: input.linkUrl,
+      }),
+    ),
+  );
+}
+
 function toSummary(row: {
   id: string;
   type: string;

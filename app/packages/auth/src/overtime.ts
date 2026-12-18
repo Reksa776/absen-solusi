@@ -4,7 +4,7 @@ import { isUuid, withTenant, writeAudit, type TenantContext } from "@absensi/dat
 
 import { assertApprovalActor, resolveApprovalStep } from "./approvals.js";
 import { HttpError } from "./http.js";
-import { createInAppNotification } from "./inbox.js";
+import { createInAppNotification, notifyWorkspaceApprovers } from "./inbox.js";
 import { sendPushNotificationToMember } from "./push-notifications.js";
 import { parseReportDay, startOfUtcDay } from "./reports.js";
 import { assertWorkspaceReadClaim } from "./workspaces.js";
@@ -137,6 +137,14 @@ export async function submitOvertime(input: {
           reason,
         },
         include: { member: { include: { user: { select: { name: true } } } } },
+      });
+      await notifyWorkspaceApprovers(tx, {
+        tenantId: input.ctx.tenantId,
+        excludeMemberId: input.ctx.memberId,
+        type: "OVERTIME_REQUESTED",
+        title: "Pengajuan lembur baru",
+        body: `${row.member.user.name} mengajukan lembur tanggal ${date.toISOString().slice(0, 10)}.`,
+        linkUrl: `/workspaces/${input.ctx.tenantId}/overtime`,
       });
       await writeAudit(
         {

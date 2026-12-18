@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { formatWibDateTime } from "@/lib/time-format";
 
 const CSRF_COOKIE = "aos_csrf";
 const MIN_REJECTION_REASON = 10;
@@ -35,8 +36,7 @@ async function csrfToken(): Promise<string> {
 }
 
 function stamp(value: string | null): string {
-  if (!value) return "—";
-  return `${value.slice(0, 16).replace("T", " ")} UTC`;
+  return formatWibDateTime(value);
 }
 
 function typeLabel(value: string): string {

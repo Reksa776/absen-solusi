@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { WorkspaceBreadcrumb, WorkspaceSidebar } from "./workspace-sidebar";
+import type { PendingApprovalCounts } from "@absensi/auth";
 
 /**
  * Kerangka workspace: sidebar tetap di desktop, drawer ber-overlay di layar
@@ -17,7 +18,7 @@ export function WorkspaceShell({
   permissions,
   userEmail,
   unreadCount,
-  wfhPending,
+  pendingApprovals,
   todayLabel,
   children,
 }: {
@@ -27,7 +28,7 @@ export function WorkspaceShell({
   permissions: readonly string[];
   userEmail: string;
   unreadCount: number;
-  wfhPending: number;
+  pendingApprovals: PendingApprovalCounts;
   todayLabel: string;
   children: ReactNode;
 }) {
@@ -55,7 +56,7 @@ export function WorkspaceShell({
         logoUrl={logoUrl}
         permissions={permissions}
         userEmail={userEmail}
-        wfhPending={wfhPending}
+        pendingApprovals={pendingApprovals}
         open={open}
         onClose={() => setOpen(false)}
       />

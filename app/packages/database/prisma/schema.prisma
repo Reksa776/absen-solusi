@@ -126,6 +126,7 @@ model WorkspaceMember {
 
   workspace                   Workspace              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   user                        User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  employeeProfile             EmployeeProfile?
   assignedOffice              OfficeLocation?        @relation("MemberAssignedOffice", fields: [tenantId, officeLocationId], references: [tenantId, id], onDelete: Restrict)
   division                    Division?              @relation("MemberDivision", fields: [tenantId, divisionId], references: [tenantId, id], onDelete: Restrict)
   position                    Position?              @relation("MemberPosition", fields: [tenantId, positionId], references: [tenantId, id], onDelete: Restrict)
@@ -172,6 +173,47 @@ model WorkspaceMember {
   @@index([tenantId, divisionId])
   @@index([tenantId, positionId])
   @@map("workspace_members")
+}
+
+model EmployeeProfile {
+  id                    String    @id @db.Char(36)
+  tenantId              String    @map("tenant_id") @db.Char(36)
+  memberId              String    @map("member_id") @db.Char(36)
+  employeeNumber        String?   @map("employee_number") @db.VarChar(80)
+  birthPlace            String?   @map("birth_place") @db.VarChar(160)
+  birthDate             DateTime? @map("birth_date") @db.Date
+  gender                String?   @db.VarChar(20)
+  bloodType             String?   @map("blood_type") @db.VarChar(5)
+  maritalStatus         String?   @map("marital_status") @db.VarChar(30)
+  religion              String?   @db.VarChar(40)
+  motherName            String?   @map("mother_name") @db.VarChar(160)
+  identityType          String?   @map("identity_type") @db.VarChar(40)
+  identityNumber        String?   @map("identity_number") @db.VarChar(80)
+  identityAddress       String?   @map("identity_address") @db.Text
+  identityProvince      String?   @map("identity_province") @db.VarChar(100)
+  identityCity          String?   @map("identity_city") @db.VarChar(120)
+  domicileAddress       String?   @map("domicile_address") @db.Text
+  domicileProvince      String?   @map("domicile_province") @db.VarChar(100)
+  domicileCity          String?   @map("domicile_city") @db.VarChar(120)
+  phone                 String?   @db.VarChar(40)
+  timeZone              String    @default("Asia/Jakarta") @map("time_zone") @db.VarChar(64)
+  notes                 String?   @db.Text
+  educationLevel        String?   @map("education_level") @db.VarChar(40)
+  educationMajor        String?   @map("education_major") @db.VarChar(160)
+  educationInstitution  String?   @map("education_institution") @db.VarChar(200)
+  graduationYear        Int?      @map("graduation_year")
+  employmentType        String?   @map("employment_type") @db.VarChar(40)
+  leaveAccrualStartDate DateTime? @map("leave_accrual_start_date") @db.Date
+  leaveBalance          Float?    @map("leave_balance") @db.Double
+  leaveEndsAt           DateTime? @map("leave_ends_at") @db.Date
+  createdAt             DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt             DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+
+  member WorkspaceMember @relation(fields: [tenantId, memberId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([tenantId, memberId])
+  @@unique([tenantId, employeeNumber])
+  @@map("employee_profiles")
 }
 
 model Role {

@@ -41,8 +41,40 @@ export type DirectAddMemberInput = {
   divisionId?: string | null | undefined;
   positionId?: string | null | undefined;
   shiftId?: string | null | undefined;
+  joinedAt?: Date | null | undefined;
+  profile?: DirectEmployeeProfileInput | undefined;
   ip?: string | null | undefined;
   userAgent?: string | null | undefined;
+};
+
+export type DirectEmployeeProfileInput = {
+  employeeNumber?: string | null | undefined;
+  birthPlace?: string | null | undefined;
+  birthDate?: Date | null | undefined;
+  gender?: string | null | undefined;
+  bloodType?: string | null | undefined;
+  maritalStatus?: string | null | undefined;
+  religion?: string | null | undefined;
+  motherName?: string | null | undefined;
+  identityType?: string | null | undefined;
+  identityNumber?: string | null | undefined;
+  identityAddress?: string | null | undefined;
+  identityProvince?: string | null | undefined;
+  identityCity?: string | null | undefined;
+  domicileAddress?: string | null | undefined;
+  domicileProvince?: string | null | undefined;
+  domicileCity?: string | null | undefined;
+  phone?: string | null | undefined;
+  timeZone?: string | null | undefined;
+  notes?: string | null | undefined;
+  educationLevel?: string | null | undefined;
+  educationMajor?: string | null | undefined;
+  educationInstitution?: string | null | undefined;
+  graduationYear?: number | null | undefined;
+  employmentType?: string | null | undefined;
+  leaveAccrualStartDate?: Date | null | undefined;
+  leaveBalance?: number | null | undefined;
+  leaveEndsAt?: Date | null | undefined;
 };
 
 export type DirectAddMemberResult = {
@@ -142,6 +174,21 @@ export async function directAddMember(
           }
         }
 
+        const employeeNumber = input.profile?.employeeNumber?.trim();
+        if (employeeNumber) {
+          const duplicateEmployeeNumber = await tx.employeeProfile.findFirst({
+            where: { tenantId: input.ctx.tenantId, employeeNumber },
+            select: { id: true },
+          });
+          if (duplicateEmployeeNumber) {
+            throw new HttpError(
+              409,
+              "EMPLOYEE_NUMBER_ALREADY_EXISTS",
+              "Nomor induk karyawan sudah digunakan di workspace ini",
+            );
+          }
+        }
+
         await tx.user.create({
           data: {
             id: userId,
@@ -157,12 +204,24 @@ export async function directAddMember(
             tenantId: input.ctx.tenantId,
             userId,
             status,
-            joinedAt: now,
+            joinedAt: input.joinedAt ?? now,
             officeLocationId: officeId,
             divisionId,
             positionId,
           },
         });
+        if (input.profile) {
+          await tx.employeeProfile.create({
+            data: {
+              id: randomUUID(),
+              tenantId: input.ctx.tenantId,
+              memberId,
+              ...input.profile,
+              employeeNumber: employeeNumber || null,
+              timeZone: input.profile.timeZone || "Asia/Jakarta",
+            },
+          });
+        }
         await tx.memberRole.create({
           data: {
             tenantId: input.ctx.tenantId,

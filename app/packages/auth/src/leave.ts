@@ -10,7 +10,7 @@ import {
 
 import { assertApprovalActor, resolveApprovalStep } from "./approvals.js";
 import { HttpError } from "./http.js";
-import { createInAppNotification } from "./inbox.js";
+import { createInAppNotification, notifyWorkspaceApprovers } from "./inbox.js";
 import { sendPushNotificationToMember } from "./push-notifications.js";
 import { parseReportDay } from "./reports.js";
 import {
@@ -617,6 +617,14 @@ export async function submitLeaveRequest(input: {
           reason,
         },
         include: INCLUDE,
+      });
+      await notifyWorkspaceApprovers(tx, {
+        tenantId: input.ctx.tenantId,
+        excludeMemberId: input.ctx.memberId,
+        type: "LEAVE_REQUESTED",
+        title: "Pengajuan cuti baru",
+        body: `${row.member.user.name} mengajukan cuti ${day(startDate)} sampai ${day(endDate)}.`,
+        linkUrl: `/workspaces/${input.ctx.tenantId}/leave`,
       });
       await writeAudit(
         {

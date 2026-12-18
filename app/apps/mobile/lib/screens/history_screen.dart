@@ -276,6 +276,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
         fullscreenDialog: true,
         builder: (_) => CorrectionFormScreen(
           auth: widget.auth,
+          timezone: 'Asia/Jakarta',
           initialDate: day.date.toLocal(),
           initialCheckInTime: day.checkIn?.timestampServer.toLocal(),
           initialCheckOutTime: day.checkOut?.timestampServer.toLocal(),
@@ -293,6 +294,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
       MaterialPageRoute<bool>(
         builder: (_) => ActivityDetailScreen(
           auth: widget.auth,
+          timezone: 'Asia/Jakarta',
           type: event.type,
           log: event.log,
           date: event.date,

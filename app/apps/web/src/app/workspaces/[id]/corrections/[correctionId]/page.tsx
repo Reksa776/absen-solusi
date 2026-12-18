@@ -4,12 +4,12 @@ import { notFound, redirect } from "next/navigation";
 import { HttpError, getWorkspaceCorrection, listAuditLogs } from "@absensi/auth";
 
 import { requirePagePermission } from "@/lib/page-auth";
+import { formatWibDateTime } from "@/lib/time-format";
 
 export const dynamic = "force-dynamic";
 
 function stamp(value: string | null): string {
-  if (!value) return "—";
-  return `${value.slice(0, 16).replace("T", " ")} UTC`;
+  return formatWibDateTime(value);
 }
 
 function typeLabel(value: string): string {

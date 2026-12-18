@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import type { InAppNotificationSummary } from "@absensi/auth";
+import { formatWibDateTime } from "@/lib/time-format";
 
 const CSRF_COOKIE = "aos_csrf";
 
@@ -81,7 +82,7 @@ export function NotificationInbox({
             <div className="notification-head">
               <strong>{item.title}</strong>
               <span className="notification-time">
-                {item.createdAt.slice(0, 16).replace("T", " ")} UTC
+                {formatWibDateTime(item.createdAt)}
               </span>
             </div>
             <p>{item.body}</p>
