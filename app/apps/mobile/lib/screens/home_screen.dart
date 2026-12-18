@@ -356,8 +356,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         schedule: schedule,
         settings: settings,
         checkedInToday: _today.any((row) => row.isCheckIn),
-        checkedOutToday:
-            todayLogs.isNotEmpty && todayLogs.last.isCheckOut,
+        checkedOutToday: todayLogs.isNotEmpty && todayLogs.last.isCheckOut,
       );
     } catch (_) {
       // Pengingat bersifat opsional dan tidak boleh mengganggu absensi.
@@ -562,9 +561,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         return;
       }
       if (_workPlanTitles.isEmpty) {
-        setState(
-          () => _error = 'Rencana kerja minimal 1 tugas untuk WFH/WFC.',
-        );
+        setState(() => _error = 'Rencana kerja minimal 1 tugas untuk WFH/WFC.');
         return;
       }
     }
@@ -734,9 +731,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       setState(() => _workPlan = plan);
     } on ApiException catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(messageForApiError(error))),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(messageForApiError(error))));
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -750,7 +746,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<void> _refreshOffline() async {
     final all = await _offlineQueue.all();
     if (!mounted) return;
-    final pending = all.where((entry) => !entry.isFailed).toList(growable: false);
+    final pending = all
+        .where((entry) => !entry.isFailed)
+        .toList(growable: false);
     final failed = all.where((entry) => entry.isFailed).toList(growable: false);
     setState(() {
       _pendingOffline = pending.length;
@@ -787,8 +785,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         return;
       }
       final key = createIdempotencyKey();
-      final directory = await (widget.offlineDirectory ??
-          offlineAttendancePhotoDirectory)();
+      final directory =
+          await (widget.offlineDirectory ?? offlineAttendancePhotoDirectory)();
       await directory.create(recursive: true);
       final path = '${directory.path}/$key.jpg';
       await File(path).writeAsBytes(photo, flush: true);
@@ -1038,9 +1036,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           label: 'Luar kota',
                           icon: Icons.flight_takeoff,
                           selected: selectedMode == 'OUT_OF_TOWN',
-                          onTap: () => setSheetState(
-                            () => selectedMode = 'OUT_OF_TOWN',
-                          ),
+                          onTap: () =>
+                              setSheetState(() => selectedMode = 'OUT_OF_TOWN'),
                         ),
                       ],
                     ),
@@ -1065,8 +1062,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           }
                         },
                         decoration: const InputDecoration(
-                          hintText:
-                              'Tujuan dan keperluan dinas luar kota (min. 10 karakter)',
+                          hintText: 'Tujuan dan keperluan dinas luar kota (min. 10 karakter)',
                           counterText: '',
                           isDense: true,
                         ),
@@ -1110,8 +1106,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           }
                           if (remoteSelected && planDraft.titles.isEmpty) {
                             setSheetState(
-                              () => validation =
-                                  'Rencana kerja minimal 1 tugas untuk WFH/WFC.',
+                              () => validation = 'Rencana kerja minimal 1 tugas untuk WFH/WFC.',
                             );
                             return;
                           }
@@ -1177,49 +1172,57 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               },
                               child: SingleChildScrollView(
                                 physics: const AlwaysScrollableScrollPhysics(),
-                                padding: const EdgeInsets.fromLTRB(14, 8, 14, 18),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                if (_deviceBlocked) ...[
-                                  _deviceBanner(_device!),
-                                  const SizedBox(height: 10),
-                                ],
-                                if (_pendingOffline > 0 ||
-                                    _failedOffline > 0) ...[
-                                  _offlineBanner(),
-                                  const SizedBox(height: 10),
-                                ],
-                                _companyScheduleCard(),
-                                if (_workPlan != null &&
-                                    _workPlan!.items.isNotEmpty) ...[
-                                  const SizedBox(height: 10),
-                                  WorkPlanCard(
-                                    plan: _workPlan!,
-                                    busyItemId: _busyWorkPlanItemId,
-                                    onToggle: _toggleWorkPlanItem,
-                                  ),
-                                ],
-                                if (_activeWarnings.isNotEmpty) ...[
-                                  const SizedBox(height: 10),
-                                  _buildWarningBanner(_activeWarnings.first),
-                                ],
-                                if (warnings.isNotEmpty)
-                                  const SizedBox(height: 10),
-                                ...warnings,
-                                const SizedBox(height: 14),
-                                _serviceGrid(),
-                                const SizedBox(height: 12),
-                                _attendanceSummaryBanner(),
-                                const SizedBox(height: 10),
-                                const Text(
-                                  'Selfie diambil lewat kamera depan setelah lokasi dicek.',
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    color: AppColors.muted,
-                                  ),
+                                padding: const EdgeInsets.fromLTRB(
+                                  14,
+                                  8,
+                                  14,
+                                  18,
                                 ),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    if (_deviceBlocked) ...[
+                                      _deviceBanner(_device!),
+                                      const SizedBox(height: 10),
+                                    ],
+                                    if (_pendingOffline > 0 ||
+                                        _failedOffline > 0) ...[
+                                      _offlineBanner(),
+                                      const SizedBox(height: 10),
+                                    ],
+                                    _companyScheduleCard(),
+                                    if (_workPlan != null &&
+                                        _workPlan!.items.isNotEmpty) ...[
+                                      const SizedBox(height: 10),
+                                      WorkPlanCard(
+                                        plan: _workPlan!,
+                                        busyItemId: _busyWorkPlanItemId,
+                                        onToggle: _toggleWorkPlanItem,
+                                      ),
+                                    ],
+                                    if (_activeWarnings.isNotEmpty) ...[
+                                      const SizedBox(height: 10),
+                                      _buildWarningBanner(
+                                        _activeWarnings.first,
+                                      ),
+                                    ],
+                                    if (warnings.isNotEmpty)
+                                      const SizedBox(height: 10),
+                                    ...warnings,
+                                    const SizedBox(height: 14),
+                                    _serviceGrid(),
+                                    const SizedBox(height: 12),
+                                    _attendanceSummaryBanner(),
+                                    const SizedBox(height: 10),
+                                    const Text(
+                                      'Selfie diambil lewat kamera depan setelah lokasi dicek.',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        color: AppColors.muted,
+                                      ),
+                                    ),
                                   ],
                                 ),
                               ),
@@ -1367,10 +1370,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               alignment: Alignment.centerLeft,
               child: Container(
                 key: const Key('offline-session-badge'),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 9,
-                  vertical: 4,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                 decoration: BoxDecoration(
                   color: AppColors.yellowSoft,
                   borderRadius: BorderRadius.circular(999),
@@ -1379,11 +1379,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 child: const Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(
-                      Icons.cloud_off,
-                      size: 11,
-                      color: AppColors.yellowInk,
-                    ),
+                    Icon(Icons.cloud_off, size: 11, color: AppColors.yellowInk),
                     SizedBox(width: 4),
                     Text(
                       'Sesi offline · sinkron otomatis saat terhubung',
@@ -1589,7 +1585,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 key: const Key('home-broadcast-banner'),
                 onTap: broadcast == null ? null : _openBroadcasts,
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 13, 14, 13),
+                  padding: const EdgeInsets.fromLTRB(16, 15, 16, 15),
                   child: Row(
                     children: [
                       Container(
@@ -1660,7 +1656,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 15),
+            padding: const EdgeInsets.fromLTRB(18, 17, 18, 17),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -1670,7 +1666,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       child: Text(
                         'Jadwal Anda Hari Ini',
                         style: TextStyle(
-                          fontSize: 11.5,
+                          fontSize: 13,
                           fontWeight: FontWeight.w600,
                           color: AppColors.muted,
                         ),
@@ -1715,7 +1711,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          fontSize: 26,
+                          fontSize: 29,
                           height: 1.1,
                           fontWeight: FontWeight.w800,
                           letterSpacing: -0.7,
@@ -1783,7 +1779,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     vertical: 10,
                   ),
                   decoration: BoxDecoration(
-                    color: AppColors.primary,
+                    gradient: const LinearGradient(
+                      colors: [AppColors.green, AppColors.primary],
+                    ),
                     borderRadius: BorderRadius.circular(14),
                   ),
                   child: Row(
@@ -1843,7 +1841,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final services = _services();
     final visible = _showMoreServices ? services : services.take(4).toList();
     return Container(
-      padding: const EdgeInsets.fromLTRB(10, 12, 10, 10),
+      padding: const EdgeInsets.fromLTRB(12, 14, 12, 12),
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(18),
@@ -1857,9 +1855,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             padding: EdgeInsets.zero,
             gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: 4,
-              mainAxisExtent: 80,
-              crossAxisSpacing: 4,
-              mainAxisSpacing: 4,
+              mainAxisExtent: 116,
+              crossAxisSpacing: 8,
+              mainAxisSpacing: 8,
             ),
             itemCount: visible.length,
             itemBuilder: (context, index) => _serviceTile(visible[index]),
@@ -1868,10 +1866,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           InkWell(
             key: const Key('home-services-toggle'),
             borderRadius: BorderRadius.circular(12),
-            onTap: () =>
-                setState(() => _showMoreServices = !_showMoreServices),
+            onTap: () => setState(() => _showMoreServices = !_showMoreServices),
             child: Container(
-              height: 36,
+              height: 44,
               decoration: BoxDecoration(
                 color: AppColors.canvas,
                 borderRadius: BorderRadius.circular(12),
@@ -1909,32 +1906,40 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       key: Key(item.key),
       borderRadius: BorderRadius.circular(14),
       onTap: item.onTap,
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.start,
-        children: [
-          Container(
-            width: 46,
-            height: 46,
-            decoration: BoxDecoration(
-              color: item.tint,
-              borderRadius: BorderRadius.circular(14),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 3),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppColors.line),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              width: 54,
+              height: 54,
+              decoration: BoxDecoration(
+                color: item.tint,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Icon(item.icon, size: 25, color: item.foreground),
             ),
-            child: Icon(item.icon, size: 21, color: item.foreground),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            item.label,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 9.5,
-              height: 1.15,
-              fontWeight: FontWeight.w600,
-              color: AppColors.ink,
+            const SizedBox(height: 7),
+            Text(
+              item.label,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 11,
+                height: 1.15,
+                fontWeight: FontWeight.w600,
+                color: AppColors.ink,
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -2043,7 +2048,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             widget.onOpenActivity ??
             () => _openPage(HistoryScreen(auth: widget.auth)),
         child: Container(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(18),
             border: Border.all(color: AppColors.line),
@@ -2190,17 +2195,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ],
           ),
           const SizedBox(height: 7),
-          SizedBox(
-            height: 54,
+          Container(
+            height: 60,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: action == 'CHECK_OUT'
+                    ? const [Color(0xFFEF6847), Color(0xFFD91F55)]
+                    : const [AppColors.green, AppColors.primary],
+              ),
+              borderRadius: BorderRadius.circular(999),
+            ),
             child: FilledButton.icon(
               key: const Key('attendance-submit'),
               style: FilledButton.styleFrom(
-                backgroundColor: action == 'CHECK_OUT'
-                    ? AppColors.crimson
-                    : AppColors.primary,
+                backgroundColor: Colors.transparent,
                 foregroundColor: Colors.white,
-                disabledBackgroundColor: AppColors.line,
-                disabledForegroundColor: AppColors.muted,
+                disabledBackgroundColor: Colors.transparent,
+                disabledForegroundColor: Colors.white70,
+                shadowColor: Colors.transparent,
+                surfaceTintColor: Colors.transparent,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(999),
                 ),
