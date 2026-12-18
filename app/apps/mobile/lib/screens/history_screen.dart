@@ -294,7 +294,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
       MaterialPageRoute<bool>(
         builder: (_) => ActivityDetailScreen(
           auth: widget.auth,
-          timezone: 'Asia/Jakarta',
           type: event.type,
           log: event.log,
           date: event.date,
@@ -309,6 +308,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
       MaterialPageRoute<bool>(
         builder: (_) => CorrectionFormScreen(
           auth: widget.auth,
+          timezone: 'Asia/Jakarta',
           initialKind: 'LUPA_FULL',
           initialDate: DateTime.now().subtract(const Duration(days: 1)),
         ),

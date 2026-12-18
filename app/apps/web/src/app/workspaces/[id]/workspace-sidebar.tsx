@@ -344,15 +344,10 @@ export function WorkspaceSidebar({
           const open = openGroups.has(entry.label);
           const active = entry.items.some((item) => `${base}/${item.slug}` === activeHref);
           const panelId = `nav-panel-${entry.label.replaceAll(" ", "-").toLowerCase()}`;
-          const pendingCount = entry.label === "Kehadiran"
-            ? pendingApprovals.attendance
-            : entry.label === "Lembur"
-              ? pendingApprovals.overtime
-              : entry.label === "Izin"
-                ? pendingApprovals.permits
-                : entry.label === "Cuti"
-                  ? pendingApprovals.leave
-                  : 0;
+          const pendingCount = entry.items.reduce(
+            (total, item) => total + (pendingApprovals[item.slug] ?? 0),
+            0,
+          );
           return (
             <div key={entry.label} className="nav-group">
               <button
@@ -362,8 +357,8 @@ export function WorkspaceSidebar({
                 aria-controls={panelId}
                 onClick={() => toggle(entry.label)}
               >
-                <span>{entry.label}</span>
-                <span style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem" }}>
+                <span className="nav-label-with-count">
+                  {entry.label}
                   {pendingCount > 0 ? (
                     <span
                       className="nav-group-count nav-group-count--pending"
@@ -372,8 +367,8 @@ export function WorkspaceSidebar({
                       {pendingCount}
                     </span>
                   ) : null}
-                  <span className="nav-chevron" aria-hidden="true" />
                 </span>
+                <span className="nav-chevron" aria-hidden="true" />
               </button>
               <div
                 className={`nav-group-panel${open ? " nav-group-panel--open" : ""}`}
@@ -391,7 +386,17 @@ export function WorkspaceSidebar({
                             aria-current={activeHref === href ? "page" : undefined}
                             className="nav-link"
                           >
-                            <span>{item.label}</span>
+                            <span className="nav-label-with-count">
+                              {item.label}
+                              {(pendingApprovals[item.slug] ?? 0) > 0 ? (
+                                <span
+                                  className="nav-badge"
+                                  aria-label={`${pendingApprovals[item.slug]} data menunggu persetujuan`}
+                                >
+                                  {pendingApprovals[item.slug]}
+                                </span>
+                              ) : null}
+                            </span>
                             {activeHref === href ? (
                               <span className="nav-dot" aria-hidden="true" />
                             ) : null}

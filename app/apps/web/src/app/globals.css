@@ -234,6 +234,12 @@ textarea {
   font-weight: 700;
 }
 
+.nav-label-with-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
 .nav-chevron {
   width: 0.45rem;
   height: 0.45rem;

@@ -356,7 +356,7 @@ export async function listAttendanceApprovals(input: {
   assertWorkspaceReadClaim(input.ctx, input.workspaceId);
   const rows = await withTenant(input.ctx, (db) =>
     db.attendanceLog.findMany({
-      where: { approvalStatus: "PENDING" },
+      where: { approvalStatus: "PENDING", workMode: { not: "OUT_OF_TOWN" } },
       include: RECORD_INCLUDE,
       orderBy: [{ timestampServer: "asc" }, { id: "asc" }],
       take: 200,

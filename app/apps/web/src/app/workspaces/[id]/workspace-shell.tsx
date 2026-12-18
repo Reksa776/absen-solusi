@@ -34,6 +34,35 @@ export function WorkspaceShell({
 }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  const [counts, setCounts] = useState(pendingApprovals);
+
+  useEffect(() => {
+    setCounts(pendingApprovals);
+  }, [pendingApprovals]);
+
+  useEffect(() => {
+    let active = true;
+    async function refreshCounts() {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const response = await fetch(`/api/workspaces/${workspaceId}/approval-counts`, {
+          cache: "no-store",
+          credentials: "same-origin",
+        });
+        if (response.ok && active) setCounts((await response.json()) as PendingApprovalCounts);
+      } catch {
+        // Keep the last known counts until the next refresh.
+      }
+    }
+    const timer = window.setInterval(() => void refreshCounts(), 30_000);
+    const onVisible = () => void refreshCounts();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [workspaceId]);
 
   useEffect(() => {
     setOpen(false);
@@ -56,7 +85,7 @@ export function WorkspaceShell({
         logoUrl={logoUrl}
         permissions={permissions}
         userEmail={userEmail}
-        pendingApprovals={pendingApprovals}
+        pendingApprovals={counts}
         open={open}
         onClose={() => setOpen(false)}
       />
