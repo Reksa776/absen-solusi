@@ -3,6 +3,7 @@ class AttendanceLog {
     required this.id,
     required this.type,
     required this.timestampServer,
+    this.clientCapturedAt,
     required this.distanceMeters,
     required this.accuracyMeters,
     required this.isSuspicious,
@@ -35,6 +36,7 @@ class AttendanceLog {
       timestampServer:
           DateTime.tryParse(json['timestampServer'] as String? ?? '') ??
           DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+      clientCapturedAt: DateTime.tryParse(json['clientCapturedAt'] as String? ?? ''),
       workDate: DateTime.tryParse(json['workDate'] as String? ?? ''),
       distanceMeters: (json['distanceMeters'] as num?)?.toDouble() ?? 0,
       accuracyMeters: (json['accuracyMeters'] as num?)?.toDouble() ?? 0,
@@ -65,6 +67,7 @@ class AttendanceLog {
   final String id;
   final String type;
   final DateTime timestampServer;
+  final DateTime? clientCapturedAt;
   final DateTime? workDate;
   final double distanceMeters;
   final double accuracyMeters;
@@ -88,6 +91,9 @@ class AttendanceLog {
   final int lateMinutes;
   final int earlyLeaveMinutes;
   final String? workPatternId;
+
+  /// Waktu kejadian asli (perangkat) bila ada; fallback ke waktu server.
+  DateTime get eventTime => (clientCapturedAt ?? timestampServer).toUtc();
 
   bool get isLate => attendanceStatus == 'LATE' || lateMinutes > 0;
   bool get isEarlyLeave =>

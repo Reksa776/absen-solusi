@@ -2,8 +2,10 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:absensi_mobile/api/api_client.dart';
+import 'package:absensi_mobile/models/offline_attendance.dart';
 import 'package:absensi_mobile/screens/home_screen.dart';
 import 'package:absensi_mobile/services/auth_service.dart';
+import 'package:absensi_mobile/services/offline_attendance_queue.dart';
 import 'package:absensi_mobile/services/location_service.dart';
 import 'package:absensi_mobile/services/token_store.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -215,6 +217,124 @@ void main() {
       find.byKey(const Key('attendance-submit')),
     );
     expect(button.onPressed, isNotNull);
+  });
+
+  testWidgets('urutan memakai clientCapturedAt: check-out terakhir kembali ke Presensi Masuk', (
+    tester,
+  ) async {
+    final now = DateTime.now().toUtc();
+    final mock = AttendanceMock(
+      attendance: [
+        {
+          'id': 'a1',
+          'type': 'CHECK_IN',
+          // Diterima server lebih lambat walau kejadiannya lebih awal.
+          'timestampServer': now.subtract(const Duration(minutes: 10)).toIso8601String(),
+          'clientCapturedAt': now.subtract(const Duration(hours: 3)).toIso8601String(),
+          'distanceMeters': 3,
+          'accuracyMeters': 5,
+          'isSuspicious': false,
+          'photoUrl': '',
+        },
+        {
+          'id': 'a2',
+          'type': 'CHECK_OUT',
+          'timestampServer': now.subtract(const Duration(minutes: 20)).toIso8601String(),
+          'clientCapturedAt': now.subtract(const Duration(hours: 1)).toIso8601String(),
+          'distanceMeters': 3,
+          'accuracyMeters': 5,
+          'isSuspicious': false,
+          'photoUrl': '',
+        },
+      ],
+    );
+    await mock.init();
+    await tester.pumpWidget(shell(HomeScreen(auth: mock.auth)));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Presensi Masuk'), findsOneWidget);
+    expect(find.text('Presensi Keluar'), findsNothing);
+  });
+
+  testWidgets('check-out overnight ber-workDate kemarin tetap kembali ke Presensi Masuk', (
+    tester,
+  ) async {
+    final now = DateTime.now().toUtc();
+    final checkInAt = now.subtract(const Duration(hours: 8));
+    final checkOutAt = now.subtract(const Duration(hours: 1));
+    final yesterday = checkInAt.toIso8601String().substring(0, 10);
+    final mock = AttendanceMock(
+      attendance: [
+        {
+          'id': 'a1',
+          'type': 'CHECK_IN',
+          'workDate': yesterday,
+          'timestampServer': checkInAt.toIso8601String(),
+          'distanceMeters': 3,
+          'accuracyMeters': 5,
+          'isSuspicious': false,
+          'photoUrl': '',
+        },
+        {
+          'id': 'a2',
+          'type': 'CHECK_OUT',
+          'workDate': yesterday,
+          'timestampServer': checkOutAt.toIso8601String(),
+          'distanceMeters': 3,
+          'accuracyMeters': 5,
+          'isSuspicious': false,
+          'photoUrl': '',
+        },
+      ],
+    );
+    await mock.init();
+    await tester.pumpWidget(shell(HomeScreen(auth: mock.auth)));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Presensi Masuk'), findsOneWidget);
+    expect(find.text('Presensi Keluar'), findsNothing);
+  });
+
+  testWidgets('antrean offline check-in lalu check-out kembali ke Presensi Masuk', (
+    tester,
+  ) async {
+    final storage = MemoryOfflineQueueStorage();
+    final queue = OfflineAttendanceQueue(storage: storage);
+    final now = DateTime.now().toUtc();
+    await queue.add(
+      OfflineAttendanceEntry(
+        type: 'CHECK_IN',
+        latitude: -6.2,
+        longitude: 106.8,
+        accuracyMeters: 5,
+        isMockLocation: false,
+        clientCapturedAt: now.subtract(const Duration(hours: 2)),
+        photoPath: '',
+        idempotencyKey: 'offline-in-0001',
+      ),
+    );
+    await queue.add(
+      OfflineAttendanceEntry(
+        type: 'CHECK_OUT',
+        latitude: -6.2,
+        longitude: 106.8,
+        accuracyMeters: 5,
+        isMockLocation: false,
+        clientCapturedAt: now.subtract(const Duration(hours: 1)),
+        photoPath: '',
+        idempotencyKey: 'offline-out-0001',
+      ),
+    );
+    // Gagal server sementara agar antrean tetap tersimpan saat tes.
+    final mock = AttendanceMock(checkInStatus: 500, checkInCode: 'SERVER_ERROR');
+    await mock.init();
+    await tester.pumpWidget(
+      shell(HomeScreen(auth: mock.auth, offlineQueue: queue)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Presensi Masuk'), findsOneWidget);
+    expect(find.text('Presensi Keluar'), findsNothing);
   });
 
   testWidgets('sesi terakhir masih masuk menampilkan Presensi Keluar', (

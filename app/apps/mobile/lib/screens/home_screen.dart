@@ -349,11 +349,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final settings = await _reminders.loadSettings();
       if (!settings.enabled) return;
       final schedule = await widget.auth.api.workSchedule();
+      final todayLogs = [..._today]
+        ..sort((left, right) => left.eventTime.compareTo(right.eventTime));
       await _reminders.sync(
         schedule: schedule,
         settings: settings,
         checkedInToday: _today.any((row) => row.isCheckIn),
-        checkedOutToday: _today.any((row) => row.isCheckOut),
+        checkedOutToday:
+            todayLogs.isNotEmpty && todayLogs.last.isCheckOut,
       );
     } catch (_) {
       // Pengingat bersifat opsional dan tidak boleh mengganggu absensi.
@@ -394,34 +397,33 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   bool _isToday(AttendanceLog log) {
-    final date = log.workDate ?? log.timestampServer;
-    return _isSameDay(date, DateTime.now());
+    // Hari mengikuti waktu kejadian, bukan workDate (sesi overnight bisa
+    // memiliki workDate kemarin walau check-out terjadi hari ini).
+    return _isSameDay(log.eventTime.toLocal(), DateTime.now());
+  }
+
+  bool _withinActiveWindow(DateTime at, DateTime now) {
+    final age = now.difference(at);
+    return age >= const Duration(minutes: -5) &&
+        age <= const Duration(hours: 24);
   }
 
   String get _nextAction {
     final now = DateTime.now().toUtc();
     final items = <({String type, DateTime at})>[];
     for (final log in _history) {
-      final at = log.timestampServer.toUtc();
-      final age = now.difference(at);
-      if (log.isCheckIn) {
-        // Sesi overnight yang masih terbuka (<= 24 jam) tetap butuh check-out.
-        if (age >= Duration.zero && age <= const Duration(hours: 24)) {
-          items.add((type: 'CHECK_IN', at: at));
-        }
-      } else if (_isToday(log)) {
-        items.add((type: 'CHECK_OUT', at: at));
+      final at = log.eventTime;
+      final sameDay = _isSameDay(at.toLocal(), now.toLocal());
+      // Sertakan log hari ini dan sesi overnight yang masih relevan (<= 24 jam)
+      // agar check-out yang menutup sesi kemarin tetap dihitung sebagai terakhir.
+      if (sameDay || _withinActiveWindow(at, now)) {
+        items.add((type: log.type, at: at));
       }
     }
     for (final entry in _pendingEntries) {
       final at = entry.clientCapturedAt.toUtc();
-      final age = now.difference(at);
       final sameDay = _isSameDay(at.toLocal(), now.toLocal());
-      final openOvernight =
-          entry.type == 'CHECK_IN' &&
-          age >= Duration.zero &&
-          age <= const Duration(hours: 24);
-      if (sameDay || openOvernight) {
+      if (sameDay || _withinActiveWindow(at, now)) {
         items.add((type: entry.type, at: at));
       }
     }
@@ -645,8 +647,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         );
         if (mounted) setState(() => _workPlan = plan);
       }
+      final AttendanceLog recorded;
       if (action == 'CHECK_IN') {
-        await api.checkIn(
+        recorded = await api.checkIn(
           latitude: gps.latitude,
           longitude: gps.longitude,
           accuracyMeters: gps.accuracyMeters,
@@ -660,7 +663,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           clientCapturedAt: capturedAt,
         );
       } else {
-        await api.checkOut(
+        recorded = await api.checkOut(
           latitude: gps.latitude,
           longitude: gps.longitude,
           accuracyMeters: gps.accuracyMeters,
@@ -672,6 +675,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           locationNote: remote ? _locationNote : null,
           clientCapturedAt: capturedAt,
         );
+      }
+      // Perbarui state lokal segera agar tombol langsung kembali ke state
+      // sesi berikutnya sebelum refresh riwayat selesai.
+      if (mounted) {
+        setState(() {
+          _history = [
+            ..._history.where((row) => row.id != recorded.id),
+            recorded,
+          ];
+          _today = _history.where(_isToday).toList(growable: false);
+        });
       }
       unawaited(
         _reminders.cancelToday(

@@ -58,6 +58,30 @@ export function haversineMeters(
 export type AttendancePhoto = { bytes: Uint8Array; filename: string; contentType: string };
 export type AttendanceType = "CHECK_IN" | "CHECK_OUT";
 
+type EventTimeRow = {
+  id: string;
+  timestampServer: Date;
+  clientCapturedAt: Date | null;
+};
+
+/** Urutan kejadian memakai waktu perangkat bila ada, lalu waktu server. */
+function eventTimeMs(row: EventTimeRow): number {
+  return (row.clientCapturedAt ?? row.timestampServer).getTime();
+}
+
+function latestByEventTime<T extends EventTimeRow>(rows: readonly T[]): T | null {
+  let latest: T | null = null;
+  for (const row of rows) {
+    if (!latest) {
+      latest = row;
+      continue;
+    }
+    const diff = eventTimeMs(row) - eventTimeMs(latest);
+    if (diff > 0 || (diff === 0 && row.id > latest.id)) latest = row;
+  }
+  return latest;
+}
+
 export type RecordAttendanceInput = {
   ctx: TenantContext;
   type: AttendanceType;
@@ -358,15 +382,23 @@ export async function recordAttendance(input: RecordAttendanceInput): Promise<At
       // masih terbuka (<= 24 jam) pada workDate sebelumnya, check-out menutup
       // sesi itu sehingga workDate tidak terpotong ke hari berikutnya.
       if (input.type === "CHECK_OUT") {
-        const latestForWorkDate = await db.attendanceLog.findFirst({
+        const rowsForWorkDate = await db.attendanceLog.findMany({
           where: { memberId: input.ctx.memberId, workDate },
-          orderBy: [{ timestampServer: "desc" }, { id: "desc" }],
+          select: { id: true, type: true, timestampServer: true, clientCapturedAt: true },
         });
+        const latestForWorkDate = latestByEventTime(rowsForWorkDate);
         if (!latestForWorkDate || latestForWorkDate.type !== "CHECK_IN") {
-          const latestOverall = await db.attendanceLog.findFirst({
+          const allRows = await db.attendanceLog.findMany({
             where: { memberId: input.ctx.memberId },
-            orderBy: [{ timestampServer: "desc" }, { id: "desc" }],
+            select: {
+              id: true,
+              type: true,
+              workDate: true,
+              timestampServer: true,
+              clientCapturedAt: true,
+            },
           });
+          const latestOverall = latestByEventTime(allRows);
           if (latestOverall && latestOverall.type === "CHECK_IN") {
             const latestEvent = latestOverall.clientCapturedAt ?? latestOverall.timestampServer;
             const elapsed = eventTime.getTime() - latestEvent.getTime();
@@ -559,10 +591,17 @@ export async function recordAttendance(input: RecordAttendanceInput): Promise<At
         throw new HttpError(400, "INVALID_NOTES", "Catatan presensi maksimal 500 karakter");
       }
 
-      const previous = await db.attendanceLog.findFirst({
+      const previousRows = await db.attendanceLog.findMany({
         where: { memberId: input.ctx.memberId },
-        orderBy: { timestampServer: "desc" },
+        select: {
+          id: true,
+          timestampServer: true,
+          clientCapturedAt: true,
+          latitude: true,
+          longitude: true,
+        },
       });
+      const previous = latestByEventTime(previousRows);
       const suspiciousReasons: string[] = [];
       if (input.accuracyMeters < 1) suspiciousReasons.push("accuracy_too_perfect");
       if (clientCapturedAt) {
@@ -592,10 +631,13 @@ export async function recordAttendance(input: RecordAttendanceInput): Promise<At
 
       // Satu sesi pada satu workDate: check-in ditolak bila sesi terakhir
       // masih terbuka, check-out hanya boleh menutup sesi CHECK_IN terakhir.
-      const latest = await db.attendanceLog.findFirst({
+      // Urutan memakai waktu kejadian agar sinkronisasi offline terlambat
+      // tidak membalik sesi terakhir.
+      const workDateRows = await db.attendanceLog.findMany({
         where: { memberId: input.ctx.memberId, workDate },
-        orderBy: [{ timestampServer: "desc" }, { createdAt: "desc" }],
+        select: { id: true, type: true, timestampServer: true, clientCapturedAt: true },
       });
+      const latest = latestByEventTime(workDateRows);
       if (input.type === "CHECK_IN" && latest?.type === "CHECK_IN") {
         throw new HttpError(
           409,
@@ -794,8 +836,8 @@ export async function listMyAttendance(input: {
   from?: string | undefined;
   to?: string | undefined;
 }) {
-  return withTenant(input.ctx, (db) =>
-    db.attendanceLog.findMany({
+  return withTenant(input.ctx, async (db) => {
+    const rows = await db.attendanceLog.findMany({
       where: {
         memberId: input.ctx.memberId,
         ...(input.from || input.to
@@ -808,8 +850,16 @@ export async function listMyAttendance(input: {
           : {}),
       },
       orderBy: { timestampServer: "desc" },
-    }),
-  );
+    });
+    // Terbaru di atas menurut waktu kejadian (clientCapturedAt ?? timestampServer).
+    return [...rows].sort((left, right) => {
+      const diff = eventTimeMs(right) - eventTimeMs(left);
+      if (diff !== 0) return diff;
+      const serverDiff = right.timestampServer.getTime() - left.timestampServer.getTime();
+      if (serverDiff !== 0) return serverDiff;
+      return right.id.localeCompare(left.id);
+    });
+  });
 }
 
 export async function listWorkspaceAttendance(input: {

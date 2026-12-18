@@ -465,6 +465,53 @@ test("A15: sinkronisasi offline memakai client_captured_at sebagai workDate", as
   assert.equal(result.workDate, "2026-11-20");
 });
 
+test("A16: riwayat dan sesi terakhir memakai waktu kejadian (clientCapturedAt ?? timestampServer)", async () => {
+  const tenant = await tenantWithOffice("Event Time Order");
+  const workDate = new Date("2026-11-20T00:00:00.000Z");
+  const base = {
+    tenantId: tenant.tenantId,
+    memberId: tenant.ownerMemberId,
+    workDate,
+    latitude: OFFICE.latitude,
+    longitude: OFFICE.longitude,
+    accuracyMeters: 5,
+    distanceMeters: 0,
+    isMockLocation: false,
+    photoUrl: "/api/attendance/x/photo",
+    photoHash: "c".repeat(64),
+  };
+  const checkInId = randomUUID();
+  const checkOutId = randomUUID();
+  await db.attendanceLog.create({
+    data: {
+      ...base,
+      id: checkInId,
+      type: "CHECK_IN",
+      // Diterima server lebih lambat walau kejadiannya lebih awal.
+      timestampServer: new Date("2026-11-20T10:05:00.000Z"),
+      clientCapturedAt: new Date("2026-11-20T02:00:00.000Z"),
+    },
+  });
+  await db.attendanceLog.create({
+    data: {
+      ...base,
+      id: checkOutId,
+      type: "CHECK_OUT",
+      timestampServer: new Date("2026-11-20T10:00:00.000Z"),
+      clientCapturedAt: new Date("2026-11-20T09:00:00.000Z"),
+    },
+  });
+
+  const history = await listMyAttendance({ ctx: tenant.ctx });
+  assert.deepEqual(history.map((row) => row.id), [checkOutId, checkInId]);
+
+  // Check-out adalah kejadian terakhir, jadi check-in sesi berikutnya boleh.
+  const next = await record(tenant.ctx, {
+    now: new Date("2026-11-20T11:00:00.000Z"),
+  });
+  assert.equal(next.type, "CHECK_IN");
+});
+
 test("A9: koordinat identik berulang menandai suspicious; accuracy normal tidak", async () => {
   const repeated = await tenantWithOffice("Repeated");
   await db.attendanceLog.create({
