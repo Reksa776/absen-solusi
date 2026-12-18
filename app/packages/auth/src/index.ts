@@ -597,6 +597,7 @@ export {
 } from "./admin-accounts.js";
 export {
   directAddMember,
+  getMemberEmployee,
   resetMemberPassword,
   updateMemberEmployee,
   type DirectAddMemberInput,

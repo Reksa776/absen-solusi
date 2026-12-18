@@ -7,6 +7,7 @@ import {
 } from "@absensi/auth";
 
 import { assertWorkspaceWriteLimit, handleRouteError } from "@/lib/api";
+import { employeeProfile, optionalDate } from "@/lib/employee-profile-input";
 
 export const dynamic = "force-dynamic";
 
@@ -32,15 +33,21 @@ export async function PATCH(
       workspaceId: id,
       memberId,
       name: typeof body.name === "string" ? body.name : undefined,
+      email: typeof body.email === "string" ? body.email : undefined,
       status: typeof body.status === "string" ? body.status : undefined,
       officeLocationId: optionalId(body, "officeLocationId"),
       divisionId: optionalId(body, "divisionId"),
       positionId: optionalId(body, "positionId"),
+      joinedAt: "joinedAt" in body ? optionalDate(body, "joinedAt") : undefined,
+      profile: "profile" in body ? employeeProfile(body.profile) : undefined,
       ip: getClientIp(request),
       userAgent: request.headers.get("user-agent"),
     });
     return jsonResponse(result);
   } catch (error) {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") {
+      return jsonResponse({ error: { code: "DUPLICATE_VALUE", message: "Email atau nomor induk karyawan sudah digunakan." } }, 409);
+    }
     return handleRouteError(error);
   }
 }

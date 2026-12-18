@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
@@ -37,22 +38,6 @@ type OfficeOption = { id: string; name: string };
 type DivisionOption = { id: string; name: string };
 type PositionOption = { id: string; name: string; divisionName: string | null };
 
-type EmployeeForm = {
-  name: string;
-  status: "ACTIVE" | "INACTIVE";
-  divisionId: string;
-  positionId: string;
-  officeLocationId: string;
-};
-
-const EMPTY_FORM: EmployeeForm = {
-  name: "",
-  status: "ACTIVE",
-  divisionId: "",
-  positionId: "",
-  officeLocationId: "",
-};
-
 export function MemberAdmin({
   workspaceId,
   currentMemberId,
@@ -84,8 +69,6 @@ export function MemberAdmin({
   const [officeId, setOfficeId] = useState("");
   const [divisionId, setDivisionId] = useState("");
   const [positionId, setPositionId] = useState("");
-  const [editing, setEditing] = useState<Member | null>(null);
-  const [editForm, setEditForm] = useState<EmployeeForm>(EMPTY_FORM);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -152,44 +135,6 @@ export function MemberAdmin({
       setNotice(
         "Karyawan berhasil ditambahkan dengan role karyawan standar dan dapat langsung login.",
       );
-      router.refresh();
-    }
-  }
-
-  function startEdit(member: Member) {
-    setEditing(member);
-    setEditForm({
-      name: member.user.name,
-      status: member.status === "INACTIVE" ? "INACTIVE" : "ACTIVE",
-      divisionId: member.divisionId ?? "",
-      positionId: member.positionId ?? "",
-      officeLocationId: member.officeLocationId ?? "",
-    });
-    setError(null);
-    setNotice(null);
-  }
-
-  async function saveEmployee(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!editing) return;
-    const ok = await requestJson(
-      `/api/workspaces/${workspaceId}/members/${editing.id}/employee`,
-      "PATCH",
-      {
-        name: editForm.name,
-        status: editForm.status,
-        ...(canManageOrganization
-          ? {
-              divisionId: editForm.divisionId || null,
-              positionId: editForm.positionId || null,
-            }
-          : {}),
-        ...(canAssignOffice ? { officeLocationId: editForm.officeLocationId || null } : {}),
-      },
-    );
-    if (ok) {
-      setNotice(`Data ${editForm.name} diperbarui.`);
-      setEditing(null);
       router.refresh();
     }
   }
@@ -310,120 +255,6 @@ export function MemberAdmin({
         </form>
       ) : null}
 
-      {editing ? (
-        <form onSubmit={saveEmployee} className="form-card" aria-label="Edit Data Karyawan">
-          <div className="card-head" style={{ padding: "0 0 0.85rem", borderBottom: "none" }}>
-            <div>
-              <h2 className="section-title">Edit Data Karyawan</h2>
-              <p className="section-note">{editing.user.email}</p>
-            </div>
-          </div>
-          <div className="form-grid">
-            <label className="field">
-              Nama
-              <input
-                required
-                value={editForm.name}
-                onChange={(event) =>
-                  setEditForm((current) => ({ ...current, name: event.target.value }))
-                }
-              />
-            </label>
-            <label className="field">
-              Status
-              <select
-                value={editForm.status}
-                onChange={(event) =>
-                  setEditForm((current) => ({
-                    ...current,
-                    status: event.target.value as "ACTIVE" | "INACTIVE",
-                  }))
-                }
-              >
-                <option value="ACTIVE">Aktif</option>
-                <option value="INACTIVE">Nonaktif</option>
-              </select>
-            </label>
-            {canManageOrganization ? (
-              <label className="field">
-                Divisi
-                <select
-                  value={editForm.divisionId}
-                  onChange={(event) =>
-                    setEditForm((current) => ({
-                      ...current,
-                      divisionId: event.target.value,
-                      positionId: "",
-                    }))
-                  }
-                >
-                  <option value="">Tanpa divisi</option>
-                  {divisions.map((division) => (
-                    <option key={division.id} value={division.id}>
-                      {division.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ) : null}
-            {canManageOrganization ? (
-              <label className="field">
-                Jabatan
-                <select
-                  value={editForm.positionId}
-                  onChange={(event) =>
-                    setEditForm((current) => ({ ...current, positionId: event.target.value }))
-                  }
-                >
-                  <option value="">Tanpa jabatan</option>
-                  {positions.map((position) => (
-                    <option key={position.id} value={position.id}>
-                      {position.divisionName
-                        ? `${position.name} · ${position.divisionName}`
-                        : position.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ) : null}
-            {canAssignOffice ? (
-              <label className="field">
-                Lokasi kehadiran
-                <select
-                  value={editForm.officeLocationId}
-                  onChange={(event) =>
-                    setEditForm((current) => ({
-                      ...current,
-                      officeLocationId: event.target.value,
-                    }))
-                  }
-                >
-                  <option value="">Semua kantor aktif</option>
-                  {offices.map((office) => (
-                    <option key={office.id} value={office.id}>
-                      {office.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ) : null}
-            <div className="btn-row">
-              <button type="submit" className="btn btn--primary" disabled={busy}>
-                {busy ? "Menyimpan…" : "Simpan data"}
-              </button>
-              <button
-                type="button"
-                className="btn btn--secondary"
-                onClick={() => setEditing(null)}
-                disabled={busy}
-              >
-                Batal
-              </button>
-            </div>
-          </div>
-        </form>
-      ) : null}
-
       {error ? (
         <p role="alert" className="alert">
           {error}
@@ -538,15 +369,13 @@ export function MemberAdmin({
                     <td>
                       <div className="btn-row">
                         {member.id !== currentMemberId &&
-                        (canManageOrganization || canAssignOffice) ? (
-                          <button
-                            type="button"
+                        canManageOrganization ? (
+                          <Link
                             className="btn btn--secondary btn--sm"
-                            onClick={() => startEdit(member)}
-                            disabled={busy}
+                            href={`/workspaces/${workspaceId}/members/${member.id}/edit`}
                           >
                             Edit
-                          </button>
+                          </Link>
                         ) : null}
                         {canResetPassword &&
                         member.status === "ACTIVE" &&

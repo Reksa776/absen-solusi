@@ -53,6 +53,8 @@ async function csrfToken(): Promise<string> {
 
 export function MemberCreateForm({
   workspaceId,
+  memberId,
+  initialValues,
   divisions,
   positions,
   offices,
@@ -60,6 +62,8 @@ export function MemberCreateForm({
   canAssignOffice,
 }: {
   workspaceId: string;
+  memberId?: string;
+  initialValues?: Record<string, string>;
   divisions: DivisionOption[];
   positions: PositionOption[];
   offices: OfficeOption[];
@@ -67,7 +71,8 @@ export function MemberCreateForm({
   canAssignOffice: boolean;
 }) {
   const router = useRouter();
-  const [form, setForm] = useState(INITIAL);
+  const [form, setForm] = useState<FormValues>(() => ({ ...INITIAL, ...initialValues }));
+  const editing = Boolean(memberId);
   const [sameAddress, setSameAddress] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -135,7 +140,7 @@ export function MemberCreateForm({
     setError(null);
     const password = form.password ?? "";
     const confirmPassword = form.confirmPassword ?? "";
-    if (password.length < PASSWORD_MIN_LENGTH) {
+    if ((!editing || password || confirmPassword) && password.length < PASSWORD_MIN_LENGTH) {
       setError(`Kata sandi minimal ${PASSWORD_MIN_LENGTH} karakter.`);
       return;
     }
@@ -143,12 +148,19 @@ export function MemberCreateForm({
       setError("Ulang kata sandi belum sama.");
       return;
     }
+    if (editing && password && form.status !== "ACTIVE") {
+      setError("Aktifkan akun sebelum mereset kata sandi.");
+      return;
+    }
 
     setBusy(true);
     try {
       const token = await csrfToken();
-      const response = await fetch(`/api/workspaces/${workspaceId}/members/direct`, {
-        method: "POST",
+      const response = await fetch(
+        editing
+          ? `/api/workspaces/${workspaceId}/members/${memberId}/employee`
+          : `/api/workspaces/${workspaceId}/members/direct`, {
+        method: editing ? "PATCH" : "POST",
         credentials: "same-origin",
         headers: { "content-type": "application/json", "x-csrf-token": token },
         body: JSON.stringify({
@@ -157,9 +169,8 @@ export function MemberCreateForm({
           password,
           status: form.status,
           joinedAt: form.joinedAt || null,
-          officeId: form.officeId || null,
-          divisionId: form.divisionId || null,
-          positionId: form.positionId || null,
+          ...(canAssignOffice ? { officeLocationId: form.officeId || null, officeId: form.officeId || null } : {}),
+          ...(canManageOrganization ? { divisionId: form.divisionId || null, positionId: form.positionId || null } : {}),
           profile: {
             employeeNumber: form.employeeNumber,
             birthPlace: form.birthPlace,
@@ -194,8 +205,18 @@ export function MemberCreateForm({
       const body = (await response.json().catch(() => ({}))) as {
         error?: { message?: string };
       };
-      if (!response.ok) throw new Error(body.error?.message ?? "Akun karyawan gagal dibuat.");
-      router.push(`/workspaces/${workspaceId}/members?created=1`);
+      if (!response.ok) throw new Error(body.error?.message ?? "Data karyawan gagal disimpan.");
+      if (editing && password) {
+        const reset = await fetch(`/api/workspaces/${workspaceId}/members/${memberId}/password`, {
+          method: "PATCH",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json", "x-csrf-token": token },
+          body: JSON.stringify({ password }),
+        });
+        const resetBody = (await reset.json().catch(() => ({}))) as { error?: { message?: string } };
+        if (!reset.ok) throw new Error(`Data karyawan tersimpan. Kata sandi gagal diubah: ${resetBody.error?.message ?? "coba lagi"}`);
+      }
+      router.push(`/workspaces/${workspaceId}/members?${editing ? "updated" : "created"}=1`);
       router.refresh();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Tidak dapat menghubungi server.");
@@ -308,21 +329,21 @@ export function MemberCreateForm({
       <section className="form-card employee-create-section">
         <header className="employee-section-head">
           <span className="employee-section-icon" aria-hidden="true">04</span>
-          <div><h2 className="section-title">Akun masuk aplikasi mobile</h2><p className="section-note">Email dan kata sandi awal untuk karyawan</p></div>
+          <div><h2 className="section-title">Akun masuk aplikasi mobile</h2><p className="section-note">{editing ? "Isi kata sandi hanya jika ingin meresetnya. Perubahan email mengakhiri sesi lama." : "Email dan kata sandi awal untuk karyawan"}</p></div>
         </header>
         <div className="form-grid">
           {field("email", "Email", "email", true)}
-          {field("password", "Kata sandi", "password", true, `Minimal ${PASSWORD_MIN_LENGTH} karakter`)}
-          {field("confirmPassword", "Ulang kata sandi", "password", true)}
+          {field("password", editing ? "Kata sandi baru" : "Kata sandi", "password", !editing, `Minimal ${PASSWORD_MIN_LENGTH} karakter`)}
+          {field("confirmPassword", "Ulang kata sandi", "password", !editing)}
         </div>
       </section>
 
       {error ? <p role="alert" className="alert">{error}</p> : null}
       <div className="employee-form-actions">
         <button type="submit" className="btn btn--primary" disabled={busy}>
-          {busy ? "Menyimpan…" : "Buat akun karyawan"}
+          {busy ? "Menyimpan…" : editing ? "Simpan perubahan" : "Buat akun karyawan"}
         </button>
-        <span className="section-note">Karyawan dibuat dengan role standar karyawan.</span>
+        {editing ? null : <span className="section-note">Karyawan dibuat dengan role standar karyawan.</span>}
       </div>
       <datalist id="employee-provinces">
         {PROVINCES.map((province) => <option value={province} key={province} />)}

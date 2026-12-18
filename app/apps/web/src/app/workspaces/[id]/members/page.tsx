@@ -27,7 +27,7 @@ export default async function MembersPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ offset?: string; created?: string }>;
+  searchParams: Promise<{ offset?: string; created?: string; updated?: string }>;
 }) {
   const { id } = await params;
   const query = await searchParams;
@@ -88,6 +88,7 @@ export default async function MembersPage({
       {query.created === "1" ? (
         <p role="status" className="notice">Akun karyawan berhasil dibuat.</p>
       ) : null}
+      {query.updated === "1" ? <p role="status" className="notice">Data karyawan berhasil diperbarui.</p> : null}
       <MemberAdmin
         workspaceId={id}
         currentMemberId={ctx.memberId}

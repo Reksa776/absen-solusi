@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import {
   isUuid,
   systemDb,
+  withTenant,
   writeAudit,
   type TenantContext,
 } from "@absensi/database";
@@ -308,13 +309,43 @@ export type UpdateMemberEmployeeInput = {
   workspaceId: string;
   memberId: string;
   name?: string | undefined;
+  email?: string | undefined;
   status?: string | undefined;
   officeLocationId?: string | null | undefined;
   divisionId?: string | null | undefined;
   positionId?: string | null | undefined;
+  joinedAt?: Date | null | undefined;
+  profile?: DirectEmployeeProfileInput | undefined;
   ip?: string | null | undefined;
   userAgent?: string | null | undefined;
 };
+
+export async function getMemberEmployee(input: {
+  ctx: TenantContext;
+  workspaceId: string;
+  memberId: string;
+}) {
+  assertWorkspaceClaim(input.ctx, input.workspaceId);
+  if (!input.ctx.permissions.includes("member.manage")) {
+    throw new HttpError(403, "FORBIDDEN", "Permission data karyawan tidak mencukupi");
+  }
+  if (!isUuid(input.memberId) || input.memberId === input.ctx.memberId) {
+    throw new HttpError(404, "MEMBER_NOT_FOUND", "Karyawan tidak ditemukan");
+  }
+  const member = await withTenant(input.ctx, (db) => db.workspaceMember.findFirst({
+    where: { id: input.memberId },
+    include: {
+      user: { select: { name: true, email: true } },
+      employeeProfile: true,
+      roles: { include: { role: { select: { key: true } } } },
+    },
+  }));
+  if (!member) throw new HttpError(404, "MEMBER_NOT_FOUND", "Karyawan tidak ditemukan");
+  if (highestRoleRank(member.roles.map((row) => row.role.key)) >= highestRoleRank(input.ctx.roleKeys)) {
+    throw new HttpError(403, "ROLE_HIERARCHY_VIOLATION", "Karyawan ini tidak dapat diedit");
+  }
+  return member;
+}
 
 export type UpdateMemberEmployeeResult = {
   memberId: string;
@@ -347,14 +378,18 @@ export async function updateMemberEmployee(
   }
   const hasChange =
     input.name !== undefined ||
+    input.email !== undefined ||
     input.status !== undefined ||
     input.officeLocationId !== undefined ||
     input.divisionId !== undefined ||
-    input.positionId !== undefined;
+    input.positionId !== undefined ||
+    input.joinedAt !== undefined ||
+    input.profile !== undefined;
   if (!hasChange) {
     throw new HttpError(400, "INVALID_INPUT", "Minimal satu data karyawan harus diubah");
   }
   const name = input.name === undefined ? undefined : assertName(input.name);
+  const email = input.email === undefined ? undefined : assertEmail(input.email);
   const status = input.status === undefined ? undefined : normalizeEmployeeStatus(input.status);
   const officeId =
     input.officeLocationId === undefined
@@ -372,10 +407,24 @@ export async function updateMemberEmployee(
   const result = await systemDb().$transaction(async (tx) => {
     const target = await tx.workspaceMember.findFirst({
       where: { tenantId: input.ctx.tenantId, id: input.memberId },
-      include: { user: { select: { id: true, name: true } } },
+      include: {
+        user: { select: { id: true, name: true, email: true } },
+        roles: { include: { role: { select: { key: true } } } },
+      },
     });
     if (!target) {
       throw new HttpError(404, "MEMBER_NOT_FOUND", "Member tidak ditemukan");
+    }
+    if (highestRoleRank(target.roles.map((row) => row.role.key)) >= highestRoleRank(input.ctx.roleKeys)) {
+      throw new HttpError(403, "ROLE_HIERARCHY_VIOLATION", "Karyawan ini tidak dapat diedit");
+    }
+    const employeeNumber = input.profile?.employeeNumber?.trim();
+    if (employeeNumber) {
+      const duplicate = await tx.employeeProfile.findFirst({
+        where: { tenantId: input.ctx.tenantId, employeeNumber, memberId: { not: target.id } },
+        select: { id: true },
+      });
+      if (duplicate) throw new HttpError(409, "EMPLOYEE_NUMBER_ALREADY_EXISTS", "Nomor induk karyawan sudah digunakan");
     }
     const finalDivisionId = divisionId === undefined ? target.divisionId : divisionId;
     if (divisionId) {
@@ -400,8 +449,22 @@ export async function updateMemberEmployee(
       if (!office) throw new HttpError(404, "OFFICE_NOT_FOUND", "Kantor tidak ditemukan");
     }
 
-    if (name !== undefined) {
-      await tx.user.update({ where: { id: target.userId }, data: { name } });
+    const emailChanged = email !== undefined && email !== target.user.email;
+    if (emailChanged) {
+      const memberships = await tx.workspaceMember.count({ where: { userId: target.userId } });
+      if (memberships > 1) {
+        throw new HttpError(409, "SHARED_ACCOUNT", "Email digunakan di beberapa workspace. Hubungi pengelola akun untuk mengubahnya.");
+      }
+      const existing = await tx.user.findUnique({ where: { email }, select: { id: true } });
+      if (existing && existing.id !== target.userId) {
+        throw new HttpError(409, "EMAIL_ALREADY_EXISTS", "Email sudah terdaftar");
+      }
+    }
+    if (name !== undefined || emailChanged) {
+      await tx.user.update({
+        where: { id: target.userId },
+        data: { ...(name === undefined ? {} : { name }), ...(emailChanged ? { email } : {}) },
+      });
     }
     const updated = await tx.workspaceMember.update({
       where: { tenantId_id: { tenantId: input.ctx.tenantId, id: target.id } },
@@ -411,8 +474,21 @@ export async function updateMemberEmployee(
         ...(officeId === undefined ? {} : { officeLocationId: officeId }),
         ...(divisionId === undefined ? {} : { divisionId }),
         ...(positionId === undefined ? {} : { positionId }),
+        ...(input.joinedAt === undefined ? {} : { joinedAt: input.joinedAt }),
       },
     });
+    if (input.profile) {
+      const profile = {
+        ...withoutUndefined(input.profile),
+        ...(input.profile.employeeNumber === undefined ? {} : { employeeNumber: employeeNumber || null }),
+        timeZone: input.profile.timeZone || "Asia/Jakarta",
+      };
+      await tx.employeeProfile.upsert({
+        where: { tenantId_memberId: { tenantId: input.ctx.tenantId, memberId: target.id } },
+        create: { id: randomUUID(), tenantId: input.ctx.tenantId, memberId: target.id, ...profile },
+        update: profile,
+      });
+    }
     await writeAudit(
       {
         tenantId: input.ctx.tenantId,
@@ -428,6 +504,8 @@ export async function updateMemberEmployee(
           divisionId: updated.divisionId,
           positionId: updated.positionId,
           nameChanged: name !== undefined,
+          emailChanged,
+          profileChanged: input.profile !== undefined,
         },
         ip: input.ip ?? null,
         userAgent: input.userAgent ?? null,
@@ -442,11 +520,12 @@ export async function updateMemberEmployee(
       officeLocationId: updated.officeLocationId,
       divisionId: updated.divisionId,
       positionId: updated.positionId,
+      emailChanged,
     };
   });
 
   const sessionsRevoked =
-    status === "INACTIVE" ? await revokeAllSessionsForUser(result.userId) : 0;
+    status === "INACTIVE" || result.emailChanged ? await revokeAllSessionsForUser(result.userId) : 0;
   return { ...result, sessionsRevoked };
 }
 

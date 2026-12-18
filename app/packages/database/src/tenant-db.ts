@@ -73,6 +73,7 @@ export class TenantRawQueryError extends Error {
 const TENANT_MODELS = new Set([
   "Workspace",
   "WorkspaceMember",
+  "EmployeeProfile",
   "WorkspaceInvitation",
   "Role",
   "RolePermission",
