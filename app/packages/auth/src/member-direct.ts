@@ -30,6 +30,16 @@ function optionalUuid(value: string | null | undefined, code: string, message: s
   return value;
 }
 
+type DefinedOptionalProperties<T> = {
+  [Key in keyof T]?: Exclude<T[Key], undefined>;
+};
+
+function withoutUndefined<T extends object>(value: T): DefinedOptionalProperties<T> {
+  return Object.fromEntries(
+    Object.entries(value).filter(([, entry]) => entry !== undefined),
+  ) as DefinedOptionalProperties<T>;
+}
+
 export type DirectAddMemberInput = {
   ctx: TenantContext;
   workspaceId: string;
@@ -216,7 +226,7 @@ export async function directAddMember(
               id: randomUUID(),
               tenantId: input.ctx.tenantId,
               memberId,
-              ...input.profile,
+              ...withoutUndefined(input.profile),
               employeeNumber: employeeNumber || null,
               timeZone: input.profile.timeZone || "Asia/Jakarta",
             },
