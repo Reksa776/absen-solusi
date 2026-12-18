@@ -5,7 +5,7 @@ import { getAttendancePeriodSummary } from "@absensi/auth";
 
 import { requirePagePermission } from "@/lib/page-auth";
 import {
-  dateKeyAtTimeZone,
+  datePartsAtTimeZone,
   DEFAULT_TIME_ZONE,
   timeZoneLabel,
 } from "@/lib/time-zone";
@@ -32,9 +32,10 @@ export default async function AttendanceSummaryPage({
   const query = await searchParams;
   const { ctx } = await requirePagePermission("attendance.read");
   if (!ctx || ctx.tenantId !== id) redirect("/workspaces?error=forbidden");
-  const localToday = dateKeyAtTimeZone();
+  const { year: localYear, month: localMonth, day: localDay } =
+    datePartsAtTimeZone();
+  const localToday = `${localYear}-${String(localMonth).padStart(2, "0")}-${String(localDay).padStart(2, "0")}`;
   const now = new Date(`${localToday}T12:00:00.000Z`);
-  const [localYear, localMonth] = localToday.split("-").map(Number);
   const monthStart = new Date(Date.UTC(localYear, localMonth - 1, 1));
   const startDate = validDay(query.startDate)
     ? query.startDate
