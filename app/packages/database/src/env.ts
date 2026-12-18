@@ -24,7 +24,8 @@ const projectRoot = findProjectRoot(process.cwd());
 // Muat .env root proyek bila ada. Tidak menimpa env proses dan tidak gagal
 // bila file tidak ada.
 for (const name of [".env", ".env.test"]) {
-  const candidate = join(projectRoot, name);
+  // .env is loaded at runtime by Node; it must not become a Turbopack trace glob.
+  const candidate = join(/* turbopackIgnore: true */ projectRoot, name);
   if (!existsSync(candidate)) continue;
   try {
     process.loadEnvFile(candidate);
