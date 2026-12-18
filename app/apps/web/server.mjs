@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 
 import {
   getClientIp,
@@ -33,17 +33,53 @@ const APP_RELEASE_PATTERN =
 // permission `workspace.manage` tetap menjadi penentu akhir.
 const UPLOAD_ROLES = new Set(["WORKSPACE_OWNER", "HR"]);
 
-function releaseDirectory() {
-  const configured = process.env.MOBILE_RELEASE_DIR?.trim();
-  if (configured) return resolve(configured);
-  const candidates = [
-    resolve(process.cwd(), "storage", "releases"),
-    resolve(process.cwd(), "..", "..", "storage", "releases"),
-  ];
-  for (const candidate of candidates) {
-    if (existsSync(dirname(candidate))) return candidate;
+function findProjectRoot(start = process.cwd()) {
+  let current = resolve(start);
+  for (let depth = 0; depth < 8; depth += 1) {
+    if (
+      existsSync(join(current, "package.json")) &&
+      existsSync(join(current, "apps"))
+    ) {
+      return current;
+    }
+    const parent = dirname(current);
+    if (parent === current) break;
+    current = parent;
   }
-  return candidates[0];
+  return resolve(start);
+}
+
+function hasReleaseFiles(directory) {
+  return (
+    existsSync(join(directory, VERSION_FILENAME)) ||
+    existsSync(join(directory, APK_FILENAME))
+  );
+}
+
+function pickReleaseDirectory(candidates) {
+  const unique = [...new Set(candidates)];
+  return (
+    unique.find((candidate) => hasReleaseFiles(candidate)) ??
+    unique.find((candidate) => existsSync(candidate)) ??
+    unique[0]
+  );
+}
+
+function releaseDirectory() {
+  const cwd = resolve(process.cwd());
+  const projectRoot = findProjectRoot(cwd);
+  const roots = [projectRoot, cwd, resolve(projectRoot, "..")];
+  const configured = process.env.MOBILE_RELEASE_DIR?.trim();
+  if (configured) {
+    if (isAbsolute(configured)) return resolve(configured);
+    return pickReleaseDirectory(roots.map((root) => resolve(root, configured)));
+  }
+  return pickReleaseDirectory(
+    roots.flatMap((root) => [
+      join(root, "storage", "releases"),
+      resolve(root, "..", "..", "storage", "releases"),
+    ]),
+  );
 }
 
 function sendJson(response, status, payload) {

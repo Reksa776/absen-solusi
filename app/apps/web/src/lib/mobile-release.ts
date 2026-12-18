@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 
 export type MobileReleaseVersion = {
   latestVersion: string;
@@ -31,21 +31,62 @@ export const DEFAULT_MOBILE_VERSION: MobileReleaseVersion = {
 };
 
 /**
+ * Cari root monorepo (folder yang berisi `package.json` dan `apps/`).
+ * Dipakai agar path relatif seperti `storage/releases` di `.env` selalu
+ * dihitung dari root proyek, bukan dari cwd proses (mis. `apps/web`).
+ */
+function findProjectRoot(start: string = process.cwd()): string {
+  let current = resolve(start);
+  for (let depth = 0; depth < 8; depth += 1) {
+    if (
+      existsSync(join(current, "package.json")) &&
+      existsSync(join(current, "apps"))
+    ) {
+      return current;
+    }
+    const parent = dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return resolve(start);
+}
+
+function hasReleaseFiles(directory: string): boolean {
+  return (
+    existsSync(join(directory, VERSION_FILENAME)) ||
+    existsSync(join(directory, APK_FILENAME))
+  );
+}
+
+function pickReleaseDirectory(candidates: string[]): string {
+  const unique = [...new Set(candidates)];
+  return (
+    unique.find((candidate) => hasReleaseFiles(candidate)) ??
+    unique.find((candidate) => existsSync(candidate)) ??
+    (unique[0] as string)
+  );
+}
+
+/**
  * Folder rilis: MOBILE_RELEASE_DIR bila diset, jika tidak `storage/releases`
- * di root repo. Server dapat berjalan dari root repo maupun `apps/web`, jadi
- * kedua kandidat diperiksa sebelum memilih default.
+ * di root proyek. Path relatif di-resolve terhadap root proyek, cwd, dan root
+ * repo; kandidat yang benar-benar berisi version.json/APK dipilih lebih dulu.
  */
 export function releaseDirectory(): string {
+  const cwd = resolve(process.cwd());
+  const projectRoot = findProjectRoot(cwd);
+  const roots = [projectRoot, cwd, resolve(projectRoot, "..")];
   const configured = process.env.MOBILE_RELEASE_DIR?.trim();
-  if (configured) return resolve(configured);
-  const candidates = [
-    resolve(process.cwd(), "storage", "releases"),
-    resolve(process.cwd(), "..", "..", "storage", "releases"),
-  ];
-  for (const candidate of candidates) {
-    if (existsSync(dirname(candidate))) return candidate;
+  if (configured) {
+    if (isAbsolute(configured)) return resolve(configured);
+    return pickReleaseDirectory(roots.map((root) => resolve(root, configured)));
   }
-  return candidates[0] as string;
+  return pickReleaseDirectory(
+    roots.flatMap((root) => [
+      join(root, "storage", "releases"),
+      resolve(root, "..", "..", "storage", "releases"),
+    ]),
+  );
 }
 
 export function versionFilePath(): string {
