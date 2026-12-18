@@ -41,7 +41,7 @@ function canReview(ctx: TenantContext): boolean {
 }
 
 export function profilePhotoDirectory(env: NodeJS.ProcessEnv = process.env): string {
-  return env.PROFILE_PHOTO_DIR ?? join(process.cwd(), "storage", "profile-photos");
+  return env.PROFILE_PHOTO_DIR ?? join(/*turbopackIgnore: true*/ process.cwd(), "storage", "profile-photos");
 }
 
 export function profilePhotoContentType(bytes: Uint8Array): string | null {
@@ -98,8 +98,12 @@ export async function submitProfilePhoto(input: {
     throw new HttpError(400, "INVALID_PROFILE_PHOTO", "Foto harus JPEG, PNG, atau WebP");
   }
   const dir = profilePhotoDirectory();
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  await writeFile(join(dir, input.ctx.memberId), input.photo.bytes, { mode: 0o600 });
+  await mkdir(/*turbopackIgnore: true*/ dir, { recursive: true, mode: 0o700 });
+  await writeFile(
+    /*turbopackIgnore: true*/ join(/*turbopackIgnore: true*/ dir, input.ctx.memberId),
+    input.photo.bytes,
+    { mode: 0o600 },
+  );
   const photoUrl = `/api/workspaces/${input.ctx.tenantId}/members/${input.ctx.memberId}/photo`;
   await withTenant(input.ctx, (db) =>
     db.$transaction(async (tx) => {
@@ -157,7 +161,12 @@ export async function readProfilePhoto(input: {
   }
   let bytes: Uint8Array;
   try {
-    bytes = await readFile(join(profilePhotoDirectory(), input.memberId));
+    bytes = await readFile(
+      /*turbopackIgnore: true*/ join(
+        /*turbopackIgnore: true*/ profilePhotoDirectory(),
+        input.memberId,
+      ),
+    );
   } catch {
     throw new HttpError(404, "PROFILE_PHOTO_NOT_FOUND", "Foto profil belum tersedia");
   }

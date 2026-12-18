@@ -36,7 +36,7 @@ export type CompanyLogoSummary = {
 };
 
 export function companyLogoDirectory(env: NodeJS.ProcessEnv = process.env): string {
-  return env.COMPANY_LOGO_DIR ?? join(process.cwd(), "storage", "company-logos");
+  return env.COMPANY_LOGO_DIR ?? join(/*turbopackIgnore: true*/ process.cwd(), "storage", "company-logos");
 }
 
 function assertManage(ctx: TenantContext): void {
@@ -88,14 +88,16 @@ export async function saveCompanyLogo(input: {
   }
   const extension = EXTENSIONS[contentType];
   const storageKey = `${input.ctx.tenantId}.${extension}`;
-  const directory = resolve(companyLogoDirectory());
-  const path = resolve(/* turbopackIgnore: true */ join(directory, storageKey));
+  const directory = resolve(/*turbopackIgnore: true*/ companyLogoDirectory());
+  const path = resolve(
+    /*turbopackIgnore: true*/ join(/*turbopackIgnore: true*/ directory, storageKey),
+  );
   if (!path.startsWith(`${directory}/`)) {
     throw new HttpError(400, "INVALID_COMPANY_LOGO", "Nama berkas logo tidak valid");
   }
 
-  await mkdir(directory, { recursive: true });
-  await writeFile(path, input.logo.bytes, { flag: "w" });
+  await mkdir(/*turbopackIgnore: true*/ directory, { recursive: true });
+  await writeFile(/*turbopackIgnore: true*/ path, input.logo.bytes, { flag: "w" });
 
   try {
     const saved = await withTenant(input.ctx, (db) =>
@@ -147,14 +149,16 @@ export async function saveCompanyLogo(input: {
 
     const previous = validateKey(saved.previousKey);
     if (previous && previous !== storageKey) {
-      await unlink(join(directory, previous)).catch(() => undefined);
+      await unlink(
+        /*turbopackIgnore: true*/ join(/*turbopackIgnore: true*/ directory, previous),
+      ).catch(() => undefined);
     }
     return {
       logoUrl: saved.row.logoUrl ?? logoUrlFor(input.workspaceId),
       updatedAt: saved.row.updatedAt.toISOString(),
     };
   } catch (error) {
-    await unlink(path).catch(() => undefined);
+    await unlink(/*turbopackIgnore: true*/ path).catch(() => undefined);
     throw error;
   }
 }
@@ -197,7 +201,12 @@ export async function deleteCompanyLogo(input: {
   );
   const key = validateKey(previousKey);
   if (key) {
-    await unlink(join(resolve(companyLogoDirectory()), key)).catch(
+    await unlink(
+      /*turbopackIgnore: true*/ join(
+        /*turbopackIgnore: true*/ resolve(/*turbopackIgnore: true*/ companyLogoDirectory()),
+        key,
+      ),
+    ).catch(
       () => undefined,
     );
   }
@@ -218,13 +227,15 @@ export async function readCompanyLogo(input: {
   if (!key || !key.startsWith(`${input.ctx.tenantId}.`)) {
     throw new HttpError(404, "COMPANY_LOGO_NOT_FOUND", "Logo perusahaan belum tersedia");
   }
-  const directory = resolve(companyLogoDirectory());
-  const path = resolve(/* turbopackIgnore: true */ join(directory, key));
+  const directory = resolve(/*turbopackIgnore: true*/ companyLogoDirectory());
+  const path = resolve(
+    /*turbopackIgnore: true*/ join(/*turbopackIgnore: true*/ directory, key),
+  );
   if (!path.startsWith(`${directory}/`)) {
     throw new HttpError(404, "COMPANY_LOGO_NOT_FOUND", "Logo perusahaan belum tersedia");
   }
   try {
-    const bytes = await readFile(path);
+    const bytes = await readFile(/*turbopackIgnore: true*/ path);
     const contentType = profilePhotoContentType(bytes);
     if (!contentType) {
       throw new HttpError(

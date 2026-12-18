@@ -30,7 +30,7 @@ export type ClientVisitPhotoFile = {
 export function clientVisitPhotoDirectory(): string {
   return (
     process.env.CLIENT_VISIT_PHOTO_DIR ??
-    join(process.cwd(), "storage", "client-visits")
+    join(/*turbopackIgnore: true*/ process.cwd(), "storage", "client-visits")
   );
 }
 
@@ -105,9 +105,13 @@ export async function storeClientVisitPhoto(
     );
   }
   const fileName = `${logId}.${type.extension}`;
-  const directory = resolve(clientVisitPhotoDirectory());
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  await writeFile(join(directory, fileName), photo.bytes, { mode: 0o600 });
+  const directory = resolve(/*turbopackIgnore: true*/ clientVisitPhotoDirectory());
+  await mkdir(/*turbopackIgnore: true*/ directory, { recursive: true, mode: 0o700 });
+  await writeFile(
+    /*turbopackIgnore: true*/ join(/*turbopackIgnore: true*/ directory, fileName),
+    photo.bytes,
+    { mode: 0o600 },
+  );
   return {
     photoHash: createHash("sha256").update(photo.bytes).digest("hex"),
     photoFileName: fileName,
@@ -153,16 +157,16 @@ export async function readClientVisitPhoto(input: {
   if (!record.photoFileName || !FILE_PATTERN.test(record.photoFileName)) {
     throw new HttpError(404, "CLIENT_VISIT_PHOTO_NOT_FOUND", "Foto tidak ditemukan");
   }
-  const directory = resolve(clientVisitPhotoDirectory());
+  const directory = resolve(/*turbopackIgnore: true*/ clientVisitPhotoDirectory());
   const path = resolve(
-    /* turbopackIgnore: true */ join(directory, basename(record.photoFileName)),
+    /*turbopackIgnore: true*/ join(/*turbopackIgnore: true*/ directory, basename(record.photoFileName)),
   );
   if (!path.startsWith(`${directory}/`)) {
     throw new HttpError(404, "CLIENT_VISIT_PHOTO_NOT_FOUND", "Foto tidak ditemukan");
   }
   try {
     return {
-      bytes: await readFile(path),
+      bytes: await readFile(/*turbopackIgnore: true*/ path),
       contentType: record.photoContentType ?? "application/octet-stream",
       filename: record.photoFileName,
     };

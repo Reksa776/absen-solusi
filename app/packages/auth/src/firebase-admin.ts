@@ -32,9 +32,11 @@ export function loadFirebaseServiceAccount(
   env: NodeJS.ProcessEnv = process.env,
 ): FirebaseServiceAccount | null {
   const path = firebaseServiceAccountPath(env);
-  const absolute = isAbsolute(path) ? path : resolve(process.cwd(), path);
+  const absolute = isAbsolute(path)
+    ? path
+    : resolve(/*turbopackIgnore: true*/ process.cwd(), path);
   try {
-    const raw = readFileSync(absolute, "utf8");
+    const raw = readFileSync(/*turbopackIgnore: true*/ absolute, "utf8");
     const parsed = JSON.parse(raw) as {
       project_id?: unknown;
       client_email?: unknown;

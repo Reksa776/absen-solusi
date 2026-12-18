@@ -16,7 +16,7 @@ export type AttendancePhotoFile = {
 
 /** Foto tidak pernah berada di public/; path dapat dioverride untuk test. */
 export function attendancePhotoDirectory(env: NodeJS.ProcessEnv = process.env): string {
-  return env.ATTENDANCE_PHOTO_DIR ?? join(process.cwd(), "storage", "attendance");
+  return env.ATTENDANCE_PHOTO_DIR ?? join(/*turbopackIgnore: true*/ process.cwd(), "storage", "attendance");
 }
 
 function detectImage(bytes: Uint8Array): { contentType: string; extension: string } | null {
@@ -92,9 +92,9 @@ export async function readAttendancePhoto(input: {
     throw new HttpError(404, "ATTENDANCE_PHOTO_NOT_FOUND", "Foto tidak ditemukan");
   }
 
-  const directory = resolve(attendancePhotoDirectory());
+  const directory = resolve(/*turbopackIgnore: true*/ attendancePhotoDirectory());
   const path = resolve(
-    /* turbopackIgnore: true */ join(directory, input.attendanceId),
+    /*turbopackIgnore: true*/ join(/*turbopackIgnore: true*/ directory, input.attendanceId),
   );
   if (!path.startsWith(`${directory}/`)) {
     throw new HttpError(404, "ATTENDANCE_PHOTO_NOT_FOUND", "Foto tidak ditemukan");
@@ -102,7 +102,7 @@ export async function readAttendancePhoto(input: {
 
   let bytes: Uint8Array;
   try {
-    bytes = await readFile(path);
+    bytes = await readFile(/*turbopackIgnore: true*/ path);
   } catch {
     throw new HttpError(404, "ATTENDANCE_PHOTO_NOT_FOUND", "Foto tidak ditemukan");
   }

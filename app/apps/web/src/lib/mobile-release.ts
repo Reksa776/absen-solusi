@@ -36,11 +36,11 @@ export const DEFAULT_MOBILE_VERSION: MobileReleaseVersion = {
  * dihitung dari root proyek, bukan dari cwd proses (mis. `apps/web`).
  */
 function findProjectRoot(start: string = process.cwd()): string {
-  let current = resolve(start);
+  let current = resolve(/*turbopackIgnore: true*/ start);
   for (let depth = 0; depth < 8; depth += 1) {
     if (
-      existsSync(join(current, "package.json")) &&
-      existsSync(join(current, "apps"))
+      existsSync(/*turbopackIgnore: true*/ join(/*turbopackIgnore: true*/ current, "package.json")) &&
+      existsSync(/*turbopackIgnore: true*/ join(/*turbopackIgnore: true*/ current, "apps"))
     ) {
       return current;
     }
@@ -48,13 +48,13 @@ function findProjectRoot(start: string = process.cwd()): string {
     if (parent === current) break;
     current = parent;
   }
-  return resolve(start);
+  return resolve(/*turbopackIgnore: true*/ start);
 }
 
 function hasReleaseFiles(directory: string): boolean {
   return (
-    existsSync(join(directory, VERSION_FILENAME)) ||
-    existsSync(join(directory, APK_FILENAME))
+    existsSync(/*turbopackIgnore: true*/ join(/*turbopackIgnore: true*/ directory, VERSION_FILENAME)) ||
+    existsSync(/*turbopackIgnore: true*/ join(/*turbopackIgnore: true*/ directory, APK_FILENAME))
   );
 }
 
@@ -62,7 +62,7 @@ function pickReleaseDirectory(candidates: string[]): string {
   const unique = [...new Set(candidates)];
   return (
     unique.find((candidate) => hasReleaseFiles(candidate)) ??
-    unique.find((candidate) => existsSync(candidate)) ??
+    unique.find((candidate) => existsSync(/*turbopackIgnore: true*/ candidate)) ??
     (unique[0] as string)
   );
 }
@@ -73,28 +73,30 @@ function pickReleaseDirectory(candidates: string[]): string {
  * repo; kandidat yang benar-benar berisi version.json/APK dipilih lebih dulu.
  */
 export function releaseDirectory(): string {
-  const cwd = resolve(process.cwd());
+  const cwd = resolve(/*turbopackIgnore: true*/ process.cwd());
   const projectRoot = findProjectRoot(cwd);
-  const roots = [projectRoot, cwd, resolve(projectRoot, "..")];
+  const roots = [projectRoot, cwd, resolve(/*turbopackIgnore: true*/ projectRoot, "..")];
   const configured = process.env.MOBILE_RELEASE_DIR?.trim();
   if (configured) {
-    if (isAbsolute(configured)) return resolve(configured);
-    return pickReleaseDirectory(roots.map((root) => resolve(root, configured)));
+    if (isAbsolute(configured)) return resolve(/*turbopackIgnore: true*/ configured);
+    return pickReleaseDirectory(
+      roots.map((root) => resolve(/*turbopackIgnore: true*/ root, configured)),
+    );
   }
   return pickReleaseDirectory(
     roots.flatMap((root) => [
-      join(root, "storage", "releases"),
-      resolve(root, "..", "..", "storage", "releases"),
+      join(/*turbopackIgnore: true*/ root, "storage", "releases"),
+      resolve(/*turbopackIgnore: true*/ root, "..", "..", "storage", "releases"),
     ]),
   );
 }
 
 export function versionFilePath(): string {
-  return join(releaseDirectory(), VERSION_FILENAME);
+  return join(/*turbopackIgnore: true*/ releaseDirectory(), VERSION_FILENAME);
 }
 
 export function apkFilePath(): string {
-  return join(releaseDirectory(), APK_FILENAME);
+  return join(/*turbopackIgnore: true*/ releaseDirectory(), APK_FILENAME);
 }
 
 function text(value: unknown, fallback: string): string {
@@ -128,7 +130,7 @@ export function normalizeMobileVersion(raw: unknown): MobileReleaseVersion {
 
 export async function readMobileVersion(): Promise<MobileReleaseVersion> {
   try {
-    const content = await readFile(versionFilePath(), "utf8");
+    const content = await readFile(/*turbopackIgnore: true*/ versionFilePath(), "utf8");
     return normalizeMobileVersion(JSON.parse(content));
   } catch {
     return { ...DEFAULT_MOBILE_VERSION };
@@ -138,7 +140,7 @@ export async function readMobileVersion(): Promise<MobileReleaseVersion> {
 /** SHA-256 berkas APK yang tersimpan; null bila APK belum diunggah. */
 export async function apkSha256(): Promise<string | null> {
   try {
-    const bytes = await readFile(apkFilePath());
+    const bytes = await readFile(/*turbopackIgnore: true*/ apkFilePath());
     return createHash("sha256").update(bytes).digest("hex");
   } catch {
     return null;
@@ -162,17 +164,17 @@ export async function writeMobileVersion(
   input: MobileReleaseVersion,
 ): Promise<MobileReleaseVersion> {
   const version = normalizeMobileVersion(input);
-  await mkdir(releaseDirectory(), { recursive: true });
+  await mkdir(/*turbopackIgnore: true*/ releaseDirectory(), { recursive: true });
   const target = versionFilePath();
   const temporary = `${target}.tmp`;
-  await writeFile(temporary, JSON.stringify(version, null, 2), "utf8");
-  await rename(temporary, target);
+  await writeFile(/*turbopackIgnore: true*/ temporary, JSON.stringify(version, null, 2), "utf8");
+  await rename(/*turbopackIgnore: true*/ temporary, target);
   return version;
 }
 
 export function apkInfo(): { size: number; updatedAt: Date } | null {
   try {
-    const stats = statSync(apkFilePath());
+    const stats = statSync(/*turbopackIgnore: true*/ apkFilePath());
     return stats.isFile() ? { size: stats.size, updatedAt: stats.mtime } : null;
   } catch {
     return null;
@@ -180,10 +182,10 @@ export function apkInfo(): { size: number; updatedAt: Date } | null {
 }
 
 export async function storeApk(bytes: Uint8Array): Promise<{ size: number }> {
-  await mkdir(releaseDirectory(), { recursive: true });
+  await mkdir(/*turbopackIgnore: true*/ releaseDirectory(), { recursive: true });
   const target = apkFilePath();
   const temporary = `${target}.tmp`;
-  await writeFile(temporary, bytes);
-  await rename(temporary, target);
+  await writeFile(/*turbopackIgnore: true*/ temporary, bytes);
+  await rename(/*turbopackIgnore: true*/ temporary, target);
   return { size: bytes.byteLength };
 }

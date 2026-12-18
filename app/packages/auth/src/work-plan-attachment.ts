@@ -25,7 +25,7 @@ export type WorkPlanAttachmentFile = {
 export function workPlanAttachmentDirectory(
   env: NodeJS.ProcessEnv = process.env,
 ): string {
-  return env.WORK_PLAN_ATTACHMENT_DIR ?? join(process.cwd(), "storage", "work-plans");
+  return env.WORK_PLAN_ATTACHMENT_DIR ?? join(/*turbopackIgnore: true*/ process.cwd(), "storage", "work-plans");
 }
 
 function detectImage(bytes: Uint8Array): { contentType: string; extension: string } | null {
@@ -86,9 +86,13 @@ export async function storeWorkPlanAttachment(
   if (!detectImage(input.bytes)) {
     throw new HttpError(400, "INVALID_ATTACHMENT", "Isi file bukan gambar yang valid");
   }
-  const directory = resolve(workPlanAttachmentDirectory());
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  await writeFile(join(directory, id), input.bytes, { mode: 0o600 });
+  const directory = resolve(/*turbopackIgnore: true*/ workPlanAttachmentDirectory());
+  await mkdir(/*turbopackIgnore: true*/ directory, { recursive: true, mode: 0o700 });
+  await writeFile(
+    /*turbopackIgnore: true*/ join(/*turbopackIgnore: true*/ directory, id),
+    input.bytes,
+    { mode: 0o600 },
+  );
   return {
     url: `${WORK_PLAN_ATTACHMENT_URL_PREFIX}${id}/attachment`,
     hash: createHash("sha256").update(input.bytes).digest("hex"),
@@ -102,14 +106,16 @@ async function readStoredAttachment(
   if (!url || !url.startsWith(WORK_PLAN_ATTACHMENT_URL_PREFIX)) {
     throw new HttpError(404, "ATTACHMENT_NOT_FOUND", "Lampiran tidak ditemukan");
   }
-  const directory = resolve(workPlanAttachmentDirectory());
-  const path = resolve(/* turbopackIgnore: true */ join(directory, id));
+  const directory = resolve(/*turbopackIgnore: true*/ workPlanAttachmentDirectory());
+  const path = resolve(
+    /*turbopackIgnore: true*/ join(/*turbopackIgnore: true*/ directory, id),
+  );
   if (!path.startsWith(`${directory}/`)) {
     throw new HttpError(404, "ATTACHMENT_NOT_FOUND", "Lampiran tidak ditemukan");
   }
   let bytes: Uint8Array;
   try {
-    bytes = await readFile(path);
+    bytes = await readFile(/*turbopackIgnore: true*/ path);
   } catch {
     throw new HttpError(404, "ATTACHMENT_NOT_FOUND", "Lampiran tidak ditemukan");
   }

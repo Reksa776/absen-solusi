@@ -223,11 +223,11 @@ async function storePhoto(
   if (!detectPhotoContentType(input.bytes)) {
     throw new HttpError(400, "INVALID_PHOTO", "Foto harus JPEG, PNG, atau WebP");
   }
-  const dir = process.env.ATTENDANCE_PHOTO_DIR ?? join(process.cwd(), "storage", "attendance");
-  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const dir = process.env.ATTENDANCE_PHOTO_DIR ?? join(/*turbopackIgnore: true*/ process.cwd(), "storage", "attendance");
+  await mkdir(/*turbopackIgnore: true*/ dir, { recursive: true, mode: 0o700 });
   // Nama file = id absensi; tipe konten dideteksi dari magic bytes saat dibaca.
-  const path = join(dir, attendanceId);
-  await writeFile(path, input.bytes, { mode: 0o600 });
+  const path = join(/*turbopackIgnore: true*/ dir, attendanceId);
+  await writeFile(/*turbopackIgnore: true*/ path, input.bytes, { mode: 0o600 });
   return {
     url: `${ATTENDANCE_PHOTO_URL_PREFIX}${attendanceId}/photo`,
     hash: createHash("sha256").update(input.bytes).digest("hex"),

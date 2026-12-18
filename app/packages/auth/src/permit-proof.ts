@@ -28,7 +28,7 @@ export type PermitProofFile = {
 };
 
 export function permitProofDirectory(): string {
-  return process.env.PERMIT_PROOF_DIR ?? join(process.cwd(), "storage", "permits");
+  return process.env.PERMIT_PROOF_DIR ?? join(/*turbopackIgnore: true*/ process.cwd(), "storage", "permits");
 }
 
 function detectProof(bytes: Uint8Array): { extension: string; mime: string } | null {
@@ -97,9 +97,13 @@ export async function storePermitProof(
     );
   }
   const filename = `${id}.${type.extension}`;
-  const directory = resolve(permitProofDirectory());
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  await writeFile(join(directory, filename), proof.bytes, { mode: 0o600 });
+  const directory = resolve(/*turbopackIgnore: true*/ permitProofDirectory());
+  await mkdir(/*turbopackIgnore: true*/ directory, { recursive: true, mode: 0o700 });
+  await writeFile(
+    /*turbopackIgnore: true*/ join(/*turbopackIgnore: true*/ directory, filename),
+    proof.bytes,
+    { mode: 0o600 },
+  );
   return {
     proofHash: createHash("sha256").update(proof.bytes).digest("hex"),
     proofFileName: filename,
@@ -152,9 +156,9 @@ export async function readPermitProof(input: {
     throw new HttpError(404, "PROOF_NOT_FOUND", "Bukti tidak ditemukan");
   }
 
-  const directory = resolve(permitProofDirectory());
+  const directory = resolve(/*turbopackIgnore: true*/ permitProofDirectory());
   const path = resolve(
-    /* turbopackIgnore: true */ join(directory, basename(record.proofFileName)),
+    /*turbopackIgnore: true*/ join(/*turbopackIgnore: true*/ directory, basename(record.proofFileName)),
   );
   if (!path.startsWith(`${directory}/`)) {
     throw new HttpError(404, "PROOF_NOT_FOUND", "Bukti tidak ditemukan");
@@ -166,7 +170,7 @@ export async function readPermitProof(input: {
     (extension === "pdf" ? "application/pdf" : "application/octet-stream");
   try {
     return {
-      bytes: await readFile(path),
+      bytes: await readFile(/*turbopackIgnore: true*/ path),
       contentType: mime,
       filename: record.proofFileName,
     };
