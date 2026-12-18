@@ -103,7 +103,7 @@ async function readStoredAttachment(
     throw new HttpError(404, "ATTACHMENT_NOT_FOUND", "Lampiran tidak ditemukan");
   }
   const directory = resolve(workPlanAttachmentDirectory());
-  const path = resolve(join(directory, id));
+  const path = resolve(/* turbopackIgnore: true */ join(directory, id));
   if (!path.startsWith(`${directory}/`)) {
     throw new HttpError(404, "ATTACHMENT_NOT_FOUND", "Lampiran tidak ditemukan");
   }

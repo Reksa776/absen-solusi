@@ -153,7 +153,9 @@ export async function readPermitProof(input: {
   }
 
   const directory = resolve(permitProofDirectory());
-  const path = resolve(join(directory, basename(record.proofFileName)));
+  const path = resolve(
+    /* turbopackIgnore: true */ join(directory, basename(record.proofFileName)),
+  );
   if (!path.startsWith(`${directory}/`)) {
     throw new HttpError(404, "PROOF_NOT_FOUND", "Bukti tidak ditemukan");
   }

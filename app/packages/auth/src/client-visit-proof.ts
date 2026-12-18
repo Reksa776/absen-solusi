@@ -154,7 +154,9 @@ export async function readClientVisitPhoto(input: {
     throw new HttpError(404, "CLIENT_VISIT_PHOTO_NOT_FOUND", "Foto tidak ditemukan");
   }
   const directory = resolve(clientVisitPhotoDirectory());
-  const path = resolve(join(directory, basename(record.photoFileName)));
+  const path = resolve(
+    /* turbopackIgnore: true */ join(directory, basename(record.photoFileName)),
+  );
   if (!path.startsWith(`${directory}/`)) {
     throw new HttpError(404, "CLIENT_VISIT_PHOTO_NOT_FOUND", "Foto tidak ditemukan");
   }

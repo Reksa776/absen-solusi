@@ -93,7 +93,9 @@ export async function readAttendancePhoto(input: {
   }
 
   const directory = resolve(attendancePhotoDirectory());
-  const path = resolve(join(directory, input.attendanceId));
+  const path = resolve(
+    /* turbopackIgnore: true */ join(directory, input.attendanceId),
+  );
   if (!path.startsWith(`${directory}/`)) {
     throw new HttpError(404, "ATTENDANCE_PHOTO_NOT_FOUND", "Foto tidak ditemukan");
   }

@@ -89,7 +89,7 @@ export async function saveCompanyLogo(input: {
   const extension = EXTENSIONS[contentType];
   const storageKey = `${input.ctx.tenantId}.${extension}`;
   const directory = resolve(companyLogoDirectory());
-  const path = resolve(join(directory, storageKey));
+  const path = resolve(/* turbopackIgnore: true */ join(directory, storageKey));
   if (!path.startsWith(`${directory}/`)) {
     throw new HttpError(400, "INVALID_COMPANY_LOGO", "Nama berkas logo tidak valid");
   }
@@ -219,7 +219,7 @@ export async function readCompanyLogo(input: {
     throw new HttpError(404, "COMPANY_LOGO_NOT_FOUND", "Logo perusahaan belum tersedia");
   }
   const directory = resolve(companyLogoDirectory());
-  const path = resolve(join(directory, key));
+  const path = resolve(/* turbopackIgnore: true */ join(directory, key));
   if (!path.startsWith(`${directory}/`)) {
     throw new HttpError(404, "COMPANY_LOGO_NOT_FOUND", "Logo perusahaan belum tersedia");
   }

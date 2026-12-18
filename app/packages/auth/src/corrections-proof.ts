@@ -69,7 +69,7 @@ export async function readCorrectionProof(input: {
     throw new HttpError(404, "PROOF_NOT_FOUND", "Bukti tidak ditemukan");
   }
   const directory = resolve(proofDirectory());
-  const path = resolve(join(directory, filename));
+  const path = resolve(/* turbopackIgnore: true */ join(directory, filename));
   if (!path.startsWith(`${directory}/`)) {
     throw new HttpError(404, "PROOF_NOT_FOUND", "Bukti tidak ditemukan");
   }
