@@ -133,11 +133,13 @@ export function MemberCreateForm({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
-    if (form.password.length < PASSWORD_MIN_LENGTH) {
+    const password = form.password ?? "";
+    const confirmPassword = form.confirmPassword ?? "";
+    if (password.length < PASSWORD_MIN_LENGTH) {
       setError(`Kata sandi minimal ${PASSWORD_MIN_LENGTH} karakter.`);
       return;
     }
-    if (form.password !== form.confirmPassword) {
+    if (password !== confirmPassword) {
       setError("Ulang kata sandi belum sama.");
       return;
     }
@@ -152,7 +154,7 @@ export function MemberCreateForm({
         body: JSON.stringify({
           name: form.name,
           email: form.email,
-          password: form.password,
+          password,
           status: form.status,
           joinedAt: form.joinedAt || null,
           officeId: form.officeId || null,
@@ -246,9 +248,9 @@ export function MemberCreateForm({
                 if (checked) {
                   setForm((current) => ({
                     ...current,
-                    domicileAddress: current.identityAddress,
-                    domicileProvince: current.identityProvince,
-                    domicileCity: current.identityCity,
+                    domicileAddress: current.identityAddress ?? "",
+                    domicileProvince: current.identityProvince ?? "",
+                    domicileCity: current.identityCity ?? "",
                   }));
                 }
               }}
