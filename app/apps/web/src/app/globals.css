@@ -115,7 +115,10 @@ textarea {
 .app-shell {
   display: flex;
   min-height: 100vh;
-  background: var(--canvas);
+  background:
+    radial-gradient(ellipse 38rem 16rem at 0% 100%, rgb(22 163 74 / 8%), transparent 72%),
+    radial-gradient(ellipse 36rem 14rem at 100% 100%, rgb(234 179 8 / 9%), transparent 72%),
+    var(--canvas);
 }
 
 .sidebar {
@@ -144,27 +147,20 @@ textarea {
   position: relative;
   display: grid;
   place-items: center;
-  width: 2.1rem;
-  height: 2.1rem;
+  width: 2.5rem;
+  height: 2.5rem;
   flex-shrink: 0;
-  border-radius: 9px;
-  background: var(--green-700);
+  border-radius: 13px;
+  background: linear-gradient(145deg, #169c6b 0%, var(--green-700) 72%, var(--yellow-500) 100%);
   color: #fff;
   font-family: var(--font-sans);
   font-size: 0.95rem;
   font-weight: 800;
 }
 
-.brand-mark::after {
-  content: "";
-  position: absolute;
-  right: -3px;
-  bottom: -3px;
-  width: 0.55rem;
-  height: 0.55rem;
-  border-radius: 2px;
-  background: var(--yellow-500);
-  border: 2px solid var(--surface);
+.brand-mark svg {
+  width: 1.35rem;
+  height: 1.35rem;
 }
 
 .brand-title {
@@ -691,7 +687,8 @@ textarea {
 .card {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: 16px;
+  box-shadow: 0 3px 10px rgb(15 23 42 / 4%);
 }
 
 .card-pad {
@@ -733,10 +730,11 @@ textarea {
 }
 
 .kpi {
-  padding: 0.75rem 0.85rem;
+  padding: 0.9rem 1rem;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 15px;
+  box-shadow: 0 3px 10px rgb(15 23 42 / 4%);
 }
 
 .kpi-label {
@@ -792,7 +790,8 @@ textarea {
   width: 100%;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: 16px;
+  box-shadow: 0 3px 10px rgb(15 23 42 / 4%);
   overflow-x: auto;
   overflow-y: hidden;
   -webkit-overflow-scrolling: touch;
@@ -925,9 +924,10 @@ table.data {
   align-items: center;
   justify-content: center;
   gap: 0.4rem;
-  padding: 0.48rem 0.85rem;
+  min-height: 2.65rem;
+  padding: 0.58rem 0.95rem;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: 12px;
   background: var(--surface);
   color: var(--ink);
   font-family: var(--font-sans);
@@ -1031,7 +1031,8 @@ table.data {
   margin-bottom: 1.25rem;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: 16px;
+  box-shadow: 0 3px 10px rgb(15 23 42 / 4%);
 }
 
 .form-grid {
@@ -1061,9 +1062,10 @@ table.data {
 .field select,
 .field textarea {
   width: 100%;
-  padding: 0.5rem 0.6rem;
+  min-height: 2.85rem;
+  padding: 0.62rem 0.8rem;
   border: 1px solid #d8e0db;
-  border-radius: var(--radius-sm);
+  border-radius: 12px;
   background: var(--surface);
   color: var(--ink);
   font-size: 0.85rem;
@@ -1097,6 +1099,42 @@ table.data {
   outline: none;
   border-color: var(--green-700);
   box-shadow: 0 0 0 3px rgba(21, 128, 61, 0.14);
+}
+
+.password-field {
+  position: relative;
+  display: block;
+}
+
+.password-field input {
+  padding-right: 3.1rem;
+}
+
+.password-toggle {
+  position: absolute;
+  top: 50%;
+  right: 0.75rem;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+
+.password-toggle:hover {
+  background: var(--table-head);
+  color: var(--ink);
+}
+
+.password-toggle svg {
+  width: 1.25rem;
+  height: 1.25rem;
 }
 
 .field--wide {
@@ -1322,145 +1360,140 @@ table.data {
 /* ---------- Auth ---------- */
 
 .auth-shell {
-  display: grid;
-  grid-template-columns: 1.05fr 1fr;
-  min-height: 100vh;
-  background: var(--surface);
-}
-
-.auth-brand {
   position: relative;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 2rem;
+  isolation: isolate;
   overflow: hidden;
-  padding: 2.5rem;
-  background: var(--green-700);
-  color: #fff;
-}
-
-.auth-brand .brand {
-  padding: 0;
-}
-
-.auth-brand .brand-mark {
-  background: #fff;
-  color: var(--green-800);
-}
-
-.auth-brand .brand-mark::after {
-  border-color: var(--green-700);
-}
-
-.auth-brand .brand-title {
-  color: #fff;
-}
-
-.auth-brand .brand-sub {
-  color: #d1fae5;
-}
-
-.auth-brand::after {
-  content: "";
-  position: absolute;
-  right: -7rem;
-  bottom: -8rem;
-  width: 20rem;
-  height: 20rem;
-  border: 2.5rem solid var(--yellow-500);
-  border-radius: 50%;
-  opacity: 0.95;
-  pointer-events: none;
-}
-
-.auth-brand::before {
-  content: "";
-  position: absolute;
-  top: 22%;
-  right: 2.5rem;
-  width: 2.6rem;
-  height: 2.6rem;
-  border: 0.5rem solid var(--yellow-500);
-  border-radius: 6px;
-  transform: rotate(12deg);
-  pointer-events: none;
-}
-
-.auth-title {
-  position: relative;
-  z-index: 1;
-  max-width: 22rem;
-  margin: 0;
-  font-size: 2rem;
-  font-weight: 800;
-  line-height: 1.18;
-  color: #fff;
-}
-
-.auth-copy {
-  position: relative;
-  z-index: 1;
-  max-width: 24rem;
-  margin: 0.75rem 0 0;
-  font-size: 0.9rem;
-  color: #d1fae5;
-}
-
-.auth-points {
-  position: relative;
-  z-index: 1;
   display: grid;
-  gap: 0.45rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-size: 0.82rem;
-  color: #ecfdf5;
+  grid-template-columns: 1fr;
+  min-height: 100vh;
+  background: var(--canvas);
 }
 
-.auth-points li {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.auth-points li::before {
+.auth-shell::before,
+.auth-shell::after {
   content: "";
-  width: 0.4rem;
-  height: 0.4rem;
-  border-radius: 2px;
-  background: var(--yellow-500);
-  flex-shrink: 0;
+  position: absolute;
+  z-index: 0;
+  bottom: -13rem;
+  width: min(78vw, 68rem);
+  height: 24rem;
+  border-radius: 50% 50% 0 0 / 72% 72% 0 0;
+  pointer-events: none;
+}
+
+.auth-shell::before {
+  left: -10vw;
+  background: linear-gradient(105deg, #34b56a 0%, #8ed652 54%, #f2d520 100%);
+  opacity: 0.28;
+  transform: rotate(-7deg);
+}
+
+.auth-shell::after {
+  right: -12vw;
+  bottom: -15rem;
+  background: linear-gradient(105deg, #f2d520 0%, #c9df46 46%, #57bd72 100%);
+  opacity: 0.22;
+  transform: rotate(8deg);
 }
 
 .auth-form {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 2.5rem 1.5rem;
-  background: var(--surface);
+  padding: 3rem 1.5rem;
+  background: transparent;
 }
 
 .auth-card {
-  width: min(23rem, 100%);
+  width: min(29rem, 100%);
+  padding: clamp(1.5rem, 4vw, 2.4rem);
+  background: rgb(255 255 255 / 94%);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  box-shadow: 0 8px 24px rgb(15 23 42 / 6%);
 }
 
 .auth-heading {
   margin: 0;
-  font-size: 1.5rem;
+  font-size: 2rem;
   font-weight: 800;
 }
 
 .auth-sub {
   margin: 0.3rem 0 1.4rem;
-  font-size: 0.84rem;
+  font-size: 0.95rem;
   color: var(--muted);
+}
+
+.auth-card .field {
+  gap: 0.42rem;
+  font-size: 0.85rem;
+}
+
+.auth-card .field input {
+  min-height: 3.6rem;
+  padding: 0.8rem 1rem;
+  border-radius: 16px;
+  font-size: 0.98rem;
+}
+
+.site-mark-mobile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.9rem;
+  margin: 0 auto 2.25rem;
+  text-align: center;
+}
+
+.site-mark-mobile .brand-mark {
+  width: 4.8rem;
+  height: 4.8rem;
+  border-radius: 1.35rem;
+}
+
+.site-mark-mobile .brand-mark svg {
+  width: 2.6rem;
+  height: 2.6rem;
+}
+
+.site-brand-copy {
+  display: grid;
+  gap: 0.15rem;
+}
+
+.site-brand-copy strong {
+  font-family: var(--font-sans);
+  font-size: 1.55rem;
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+}
+
+.site-brand-copy span {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.auth-card .btn--primary {
+  min-height: 3.2rem;
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(105deg, #12a866 0%, #75bd45 58%, #f2d21c 100%);
+  color: #102417;
+  font-size: 0.95rem;
+}
+
+.auth-card .btn--primary:hover:not(:disabled) {
+  background: linear-gradient(105deg, #0c8d54 0%, #64aa37 58%, #e5c510 100%);
+  color: #102417;
 }
 
 .auth-form-grid {
   display: grid;
-  gap: 0.8rem;
+  gap: 1rem;
 }
 
 .auth-note {
@@ -1483,7 +1516,10 @@ table.data {
   place-items: center;
   min-height: 100vh;
   padding: 2rem 1rem;
-  background: var(--canvas);
+  background:
+    radial-gradient(ellipse 34rem 13rem at 0% 100%, rgb(22 163 74 / 9%), transparent 70%),
+    radial-gradient(ellipse 32rem 12rem at 100% 100%, rgb(234 179 8 / 10%), transparent 70%),
+    var(--canvas);
 }
 
 .centered-card {
@@ -1491,7 +1527,8 @@ table.data {
   padding: 1.6rem;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: 18px;
+  box-shadow: 0 4px 14px rgb(15 23 42 / 5%);
 }
 
 .centered-card h1 {
@@ -1587,25 +1624,10 @@ table.data {
     grid-template-columns: 1fr;
   }
 
-  .auth-brand {
-    display: none;
-  }
-
   .auth-form {
-    align-items: flex-start;
+    align-items: center;
     padding: 2rem 1.25rem;
   }
-
-  .site-mark-mobile {
-    display: flex;
-  }
-}
-
-.site-mark-mobile {
-  display: none;
-  align-items: center;
-  gap: 0.55rem;
-  margin-bottom: 1.5rem;
 }
 
 @media (max-width: 560px) {

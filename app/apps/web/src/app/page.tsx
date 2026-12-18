@@ -8,6 +8,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { SignOutButton } from "./sign-out-button";
+import { BrandMark } from "@/components/brand-mark";
 import { dashboardPath, isEmployeeOnlyRoles } from "@/lib/web-access";
 
 export const dynamic = "force-dynamic";
@@ -30,11 +31,9 @@ export default async function HomePage() {
     <main className="centered-shell">
       <section className="centered-card">
         <div className="brand" style={{ padding: "0 0 1rem" }}>
-          <span className="brand-mark" aria-hidden="true">
-            A
-          </span>
+          <BrandMark />
           <div>
-            <div className="brand-title">Absensi Admin</div>
+            <div className="brand-title">Solusi Sejalan</div>
             <div className="brand-sub">{user?.email}</div>
           </div>
         </div>

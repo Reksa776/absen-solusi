@@ -71,7 +71,7 @@ class _AbsensiAppState extends State<AbsensiApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return MaterialApp(
       navigatorKey: rootNavigatorKey,
-      title: 'Absensi',
+      title: 'Solusi Sejalan',
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(),
       home: _AppUpdateGate(
@@ -149,7 +149,8 @@ class _AppUpdateGateState extends State<_AppUpdateGate>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed || !widget.enabled) return;
     final last = _lastCheck;
-    if (last != null && DateTime.now().difference(last) < const Duration(minutes: 5)) {
+    if (last != null &&
+        DateTime.now().difference(last) < const Duration(minutes: 5)) {
       return;
     }
     unawaited(_check());
@@ -193,7 +194,7 @@ class ConfigurationErrorApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Absensi',
+      title: 'Solusi Sejalan',
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(),
       home: Scaffold(

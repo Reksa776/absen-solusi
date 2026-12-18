@@ -4,8 +4,8 @@ import type { ReactNode } from "react";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Absensi Admin",
-  description: "Dashboard kehadiran, revisi, lembur, WFH, dan payroll",
+  title: "Solusi Sejalan | Portal Absensi & Kunjungan",
+  description: "Portal kehadiran dan kunjungan karyawan Solusi Sejalan",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

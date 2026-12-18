@@ -179,7 +179,7 @@ export function AppReleaseManager({
             <h2 className="section-title">Unggah rilis baru</h2>
             <p className="section-note">
               APK ditandatangani dengan build release. Naikkan build number setiap
-              unggahan.
+              unggahan dan pastikan sama dengan versionCode di dalam APK.
             </p>
           </div>
         </div>

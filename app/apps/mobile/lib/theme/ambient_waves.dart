@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'app_theme.dart';
 
 /// Gelombang abstrak tipis hijau ke emas di latar atas dan bawah layar.
-/// Opacity rendah (5%–15%) agar tidak mengganggu keterbacaan teks.
+/// Warna hijau dan emas membingkai area kosong tanpa mengurangi kontras kartu.
 class AmbientWaves extends StatelessWidget {
   const AmbientWaves({super.key});
 
@@ -55,9 +55,9 @@ class _TopWavePainter extends CustomPainter {
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: [
-            AppColors.green.withValues(alpha: 0.12),
-            AppColors.emerald.withValues(alpha: 0.07),
-            AppColors.gold.withValues(alpha: 0.08),
+            AppColors.green.withValues(alpha: 0.16),
+            AppColors.emerald.withValues(alpha: 0.1),
+            AppColors.gold.withValues(alpha: 0.12),
           ],
         ).createShader(Rect.fromLTWH(0, 0, w, h)),
     );
@@ -76,8 +76,8 @@ class _TopWavePainter extends CustomPainter {
           begin: Alignment.centerLeft,
           end: Alignment.centerRight,
           colors: [
-            AppColors.green.withValues(alpha: 0.09),
-            AppColors.gold.withValues(alpha: 0.05),
+            AppColors.green.withValues(alpha: 0.11),
+            AppColors.gold.withValues(alpha: 0.08),
           ],
         ).createShader(Rect.fromLTWH(0, 0, w, h)),
     );
@@ -109,8 +109,8 @@ class _BottomWavePainter extends CustomPainter {
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: [
-            AppColors.green.withValues(alpha: 0.08),
-            AppColors.gold.withValues(alpha: 0.1),
+            AppColors.green.withValues(alpha: 0.14),
+            AppColors.gold.withValues(alpha: 0.15),
           ],
         ).createShader(Rect.fromLTWH(0, 0, w, h)),
     );
@@ -129,8 +129,8 @@ class _BottomWavePainter extends CustomPainter {
           begin: Alignment.centerLeft,
           end: Alignment.centerRight,
           colors: [
-            AppColors.emerald.withValues(alpha: 0.09),
-            AppColors.gold.withValues(alpha: 0.06),
+            AppColors.emerald.withValues(alpha: 0.16),
+            AppColors.gold.withValues(alpha: 0.1),
           ],
         ).createShader(Rect.fromLTWH(0, 0, w, h)),
     );

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
+import { BrandMark } from "@/components/brand-mark";
 
 type NavItem = { slug: string; label: string; permission: string };
 type NavGroup = { label: string; items: NavItem[] };
@@ -294,12 +295,10 @@ export function WorkspaceSidebar({
         {logoUrl ? (
           <img className="brand-logo" src={logoUrl} alt={`Logo ${workspaceName}`} />
         ) : (
-          <span className="brand-mark" aria-hidden="true">
-            A
-          </span>
+          <BrandMark />
         )}
         <div style={{ minWidth: 0 }}>
-          <div className="brand-title">Absensi Admin</div>
+          <div className="brand-title">Solusi Sejalan</div>
           <div className="brand-sub" title={workspaceName}>
             {workspaceName}
           </div>

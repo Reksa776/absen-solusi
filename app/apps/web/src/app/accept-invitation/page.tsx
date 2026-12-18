@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import { AcceptInvitationForm } from "./accept-invitation-form";
+import { BrandMark } from "@/components/brand-mark";
 
 export const dynamic = "force-dynamic";
 
@@ -16,11 +17,9 @@ export default async function AcceptInvitationPage({
     <main className="centered-shell">
       <section className="centered-card">
         <div className="brand" style={{ padding: "0 0 1rem" }}>
-          <span className="brand-mark" aria-hidden="true">
-            A
-          </span>
+          <BrandMark />
           <div>
-            <div className="brand-title">Absensi Admin</div>
+            <div className="brand-title">Solusi Sejalan</div>
             <div className="brand-sub">Undangan workspace</div>
           </div>
         </div>

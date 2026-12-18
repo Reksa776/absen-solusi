@@ -97,7 +97,6 @@ export default async function DashboardPage({
     <main className="page">
       <div className="page-head">
         <div>
-          <p className="eyebrow">Ringkasan operasional</p>
           <h1 className="page-title">Dashboard hari ini</h1>
           <p className="page-subtitle">
             {dashboard.date}
