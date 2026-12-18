@@ -8,6 +8,7 @@ import 'screens/login_screen.dart';
 import 'screens/workspace_picker_screen.dart';
 import 'services/app_update_service.dart';
 import 'services/auth_service.dart';
+import 'theme/ambient_waves.dart';
 import 'theme/app_theme.dart';
 import 'widgets/update_dialog.dart';
 
@@ -74,6 +75,7 @@ class _AbsensiAppState extends State<AbsensiApp> with WidgetsBindingObserver {
       title: 'Solusi Sejalan',
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(),
+      builder: _withAppBackdrop,
       home: _AppUpdateGate(
         service: _updates,
         enabled: widget.checkForUpdates,
@@ -197,9 +199,10 @@ class ConfigurationErrorApp extends StatelessWidget {
       title: 'Solusi Sejalan',
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(),
+      builder: _withAppBackdrop,
       home: Scaffold(
         key: const Key('config-error-screen'),
-        backgroundColor: AppColors.canvas,
+        backgroundColor: Colors.transparent,
         body: SafeArea(
           child: Center(
             child: Padding(
@@ -254,4 +257,15 @@ class ConfigurationErrorApp extends StatelessWidget {
       ),
     );
   }
+}
+
+Widget _withAppBackdrop(BuildContext context, Widget? child) {
+  return Stack(
+    fit: StackFit.expand,
+    children: [
+      const ColoredBox(color: AppColors.canvas),
+      const AmbientWaves(),
+      if (child != null) child,
+    ],
+  );
 }

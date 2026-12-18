@@ -599,7 +599,13 @@ textarea {
   align-items: flex-end;
   justify-content: space-between;
   gap: 1rem;
-  margin-bottom: 1.25rem;
+  min-height: 7rem;
+  margin-bottom: 1.35rem;
+  padding: 1.25rem 1.4rem;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: linear-gradient(110deg, #e8f7ef 0%, #ffffff 52%, #fff9dc 100%);
+  box-shadow: 0 3px 10px rgb(15 23 42 / 4%);
 }
 
 .eyebrow {
@@ -617,7 +623,7 @@ textarea {
 
 .page-title {
   margin: 0;
-  font-size: 1.55rem;
+  font-size: 1.7rem;
   font-weight: 800;
 }
 
@@ -2474,6 +2480,7 @@ table.data {
 
   .page-head {
     flex-wrap: wrap;
+    min-height: 0;
   }
 
   .modal {
@@ -2483,6 +2490,11 @@ table.data {
 }
 
 @media (max-width: 640px) {
+  .page-head {
+    padding: 1rem;
+    border-radius: 16px;
+  }
+
   .form-grid,
   .summary-grid,
   .kpi-grid {

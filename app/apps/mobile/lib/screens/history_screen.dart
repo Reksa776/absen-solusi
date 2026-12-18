@@ -329,7 +329,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
     );
     if (widget.embedded) return SafeArea(bottom: false, child: content);
     return Scaffold(
-      backgroundColor: AppColors.canvas,
+      backgroundColor: Colors.transparent,
       appBar: AppBar(title: const Text('Aktivitas')),
       body: content,
     );

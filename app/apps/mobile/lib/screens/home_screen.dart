@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api/api_client.dart';
 import '../core/app_config.dart';
 import '../core/connection_manager.dart';
+import '../core/time_zone.dart';
 import '../models/attendance_log.dart';
 import '../models/broadcast.dart';
 import '../models/employee_request.dart';
@@ -25,7 +26,6 @@ import '../services/location_service.dart';
 import '../services/offline_attendance_queue.dart';
 import '../services/offline_photo_storage.dart';
 import '../services/push_service.dart';
-import '../theme/ambient_waves.dart';
 import '../theme/app_theme.dart';
 import '../widgets/geofence_map.dart' show distanceMeters;
 import '../widgets/work_plan_card.dart';
@@ -67,18 +67,10 @@ String _two(int value) => value.toString().padLeft(2, '0');
 String _timeText(DateTime value) => '${_two(value.hour)}:${_two(value.minute)}';
 
 String _shortDate(DateTime value) {
-  final local = value.toLocal();
-  return '${local.day} ${_monthShort[local.month - 1]} ${local.year}';
+  return '${value.day} ${_monthShort[value.month - 1]} ${value.year}';
 }
 
-String _zoneLabel(String timezone) {
-  return switch (timezone) {
-    'Asia/Jakarta' => 'WIB',
-    'Asia/Makassar' => 'WITA',
-    'Asia/Jayapura' => 'WIT',
-    _ => timezone.isEmpty ? 'WIB' : timezone,
-  };
-}
+String _zoneLabel(String timezone) => indonesiaZoneLabel(timezone);
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
@@ -364,10 +356,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   bool _isSameDay(DateTime value, DateTime reference) {
-    final local = value.toLocal();
-    return local.year == reference.year &&
-        local.month == reference.month &&
-        local.day == reference.day;
+    final zone = _schedule?.timezone ?? _office?.timezone ?? 'Asia/Jakarta';
+    final zonedValue = dateTimeInZone(value, zone);
+    final zonedReference = dateTimeInZone(reference, zone);
+    return zonedValue.year == zonedReference.year &&
+        zonedValue.month == zonedReference.month &&
+        zonedValue.day == zonedReference.day;
   }
 
   OfficeLocation? get _office {
@@ -399,7 +393,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _isToday(AttendanceLog log) {
     // Hari mengikuti waktu kejadian, bukan workDate (sesi overnight bisa
     // memiliki workDate kemarin walau check-out terjadi hari ini).
-    return _isSameDay(log.eventTime.toLocal(), DateTime.now());
+    return _isSameDay(log.eventTime, DateTime.now());
   }
 
   bool _withinActiveWindow(DateTime at, DateTime now) {
@@ -413,7 +407,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final items = <({String type, DateTime at})>[];
     for (final log in _history) {
       final at = log.eventTime;
-      final sameDay = _isSameDay(at.toLocal(), now.toLocal());
+      final sameDay = _isSameDay(at, now);
       // Sertakan log hari ini dan sesi overnight yang masih relevan (<= 24 jam)
       // agar check-out yang menutup sesi kemarin tetap dihitung sebagai terakhir.
       if (sameDay || _withinActiveWindow(at, now)) {
@@ -422,7 +416,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
     for (final entry in _pendingEntries) {
       final at = entry.clientCapturedAt.toUtc();
-      final sameDay = _isSameDay(at.toLocal(), now.toLocal());
+      final sameDay = _isSameDay(at, now);
       if (sameDay || _withinActiveWindow(at, now)) {
         items.add((type: entry.type, at: at));
       }
@@ -1147,10 +1141,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       builder: (context, _) {
         final warnings = _buildWarnings();
         return Scaffold(
-          backgroundColor: AppColors.canvas,
+          backgroundColor: Colors.transparent,
           body: Stack(
             children: [
-              const Positioned.fill(child: AmbientWaves()),
               SafeArea(
                 bottom: false,
                 child: Column(
@@ -1353,7 +1346,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               _topBadge(
                 key: const Key('home-timezone'),
                 icon: Icons.public,
-                text: _zoneLabel(_schedule?.timezone ?? 'Asia/Jakarta'),
+                text: _zoneLabel(
+                  _schedule?.timezone ?? _office?.timezone ?? 'Asia/Jakarta',
+                ),
               ),
             ],
           ),
@@ -1547,7 +1542,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Widget _companyScheduleCard() {
     final schedule = _schedule;
-    final now = DateTime.now();
+    final zone = schedule?.timezone ?? _office?.timezone ?? 'Asia/Jakarta';
+    final now = dateTimeInZone(DateTime.now(), zone);
     final day = schedule?.dayFor(now);
     final holiday = schedule?.holidayOn(now);
     final isWorkday = day?.isWorkday == true && holiday == null;
@@ -1811,8 +1807,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               checkIn == null
                                   ? 'Belum Presensi Masuk'
                                   : 'Presensi Masuk, '
-                                        '${_shortDate(checkIn.workDate ?? checkIn.timestampServer)} '
-                                        '(${_timeText(checkIn.timestampServer.toLocal())})',
+                                        '${_shortDate(checkIn.workDate ?? dateTimeInZone(checkIn.timestampServer, zone))} '
+                                        '(${_timeText(dateTimeInZone(checkIn.timestampServer, zone))} ${_zoneLabel(zone)})',
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(

@@ -55,7 +55,7 @@ class _PayslipsScreenState extends State<PayslipsScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppColors.canvas,
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: const Text('Slip Gaji'),
         backgroundColor: AppColors.surface,

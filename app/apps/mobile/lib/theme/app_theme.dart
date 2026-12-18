@@ -79,7 +79,7 @@ ThemeData buildAppTheme() {
   );
 
   return base.copyWith(
-    scaffoldBackgroundColor: AppColors.canvas,
+    scaffoldBackgroundColor: Colors.transparent,
     textTheme: text.copyWith(
       headlineMedium: text.headlineMedium?.copyWith(
         fontSize: 28,
@@ -119,7 +119,7 @@ ThemeData buildAppTheme() {
       ),
     ),
     appBarTheme: const AppBarTheme(
-      backgroundColor: AppColors.canvas,
+      backgroundColor: Colors.transparent,
       foregroundColor: AppColors.ink,
       surfaceTintColor: Colors.transparent,
       elevation: 0,

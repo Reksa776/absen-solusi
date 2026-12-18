@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api_client.dart';
+import '../core/time_zone.dart';
 import '../models/schedule.dart';
 import '../services/auth_service.dart';
 import '../theme/app_theme.dart';
@@ -71,7 +72,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppColors.canvas,
+      backgroundColor: Colors.transparent,
       appBar: AppBar(title: const Text('Pola Kerja & Hari Libur')),
       body: _body(),
     );
@@ -213,7 +214,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                         schedule.officeName.isEmpty
                             ? 'Kantor belum disetel'
                             : schedule.officeName,
-                        schedule.timezone,
+                        indonesiaZoneLabel(schedule.timezone),
                       ].join(' · '),
                       style: const TextStyle(
                         fontSize: 11,

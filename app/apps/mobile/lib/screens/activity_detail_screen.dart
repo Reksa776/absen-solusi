@@ -221,7 +221,7 @@ class ActivityDetailScreen extends StatelessWidget {
     final eventAt = row?.timestampServer;
     return Scaffold(
       key: const Key('activity-detail'),
-      backgroundColor: AppColors.canvas,
+      backgroundColor: Colors.transparent,
       appBar: AppBar(title: const Text('Detail Aktivitas')),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

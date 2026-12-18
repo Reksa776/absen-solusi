@@ -225,7 +225,7 @@ class _CorrectionFormScreenState extends State<CorrectionFormScreen> {
     final recorded =
         widget.initialCheckInTime != null || widget.initialCheckOutTime != null;
     return Scaffold(
-      backgroundColor: AppColors.canvas,
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: Text(
           partial ? 'Revisi Presensi $targetLabel' : 'Ajukan Revisi',

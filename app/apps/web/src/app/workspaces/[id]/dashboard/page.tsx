@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { getTodayDashboard, listWorkspaceWfh } from "@absensi/auth";
 
 import { requirePagePermission } from "@/lib/page-auth";
+import { DEFAULT_TIME_ZONE, timeZoneLabel } from "@/lib/time-zone";
 
 export const dynamic = "force-dynamic";
 
@@ -71,7 +72,7 @@ export default async function DashboardPage({
     ? await listWorkspaceWfh({ ctx, workspaceId: id, status: "PENDING" })
     : [];
 
-  const timezone = dashboard.timezone ?? "UTC";
+  const timezone = dashboard.timezone ?? DEFAULT_TIME_ZONE;
   const total = Math.max(1, dashboard.totalMembers);
   const pct = (value: number) => Math.min(100, Math.round((value / total) * 100));
   const cards: KpiCard[] = [
@@ -101,7 +102,7 @@ export default async function DashboardPage({
           <p className="page-subtitle">
             {dashboard.date}
             {dashboard.holiday ? ` · Libur: ${dashboard.holiday}` : ""}
-            {` · Zona waktu: ${timezone}`}
+            {` · ${timeZoneLabel(timezone)}`}
           </p>
         </div>
         <div className="btn-row">

@@ -6,7 +6,6 @@ import 'package:material_ui/material_ui.dart';
 import '../services/auth_service.dart';
 import '../services/location_service.dart';
 import '../services/permission_onboarding_service.dart';
-import '../theme/ambient_waves.dart';
 import '../theme/app_theme.dart';
 import 'offline_visit_form_screen.dart';
 
@@ -115,10 +114,9 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppColors.canvas,
+      backgroundColor: Colors.transparent,
       body: Stack(
         children: [
-          const Positioned.fill(child: AmbientWaves()),
           SafeArea(
             child: LayoutBuilder(
               builder: (context, constraints) {

@@ -105,7 +105,9 @@ class _ClientVisitsScreenState extends State<ClientVisitsScreen>
   Future<void> _refreshVisitQueue() async {
     final all = await widget.auth.visitQueue.all();
     if (!mounted) return;
-    final pending = all.where((entry) => !entry.isFailed).toList(growable: false);
+    final pending = all
+        .where((entry) => !entry.isFailed)
+        .toList(growable: false);
     final failed = all.where((entry) => entry.isFailed).toList(growable: false);
     setState(() {
       _visitPending = pending.length;
@@ -117,7 +119,9 @@ class _ClientVisitsScreenState extends State<ClientVisitsScreen>
   Future<void> _syncVisits({bool retryFailed = false}) async {
     if (_syncingVisits) return;
     final pending = await widget.auth.visitQueue.pending();
-    final failed = retryFailed ? await widget.auth.visitQueue.failed() : const [];
+    final failed = retryFailed
+        ? await widget.auth.visitQueue.failed()
+        : const [];
     if (pending.isEmpty && failed.isEmpty) {
       await _refreshVisitQueue();
       return;
@@ -361,10 +365,12 @@ class _ClientVisitsScreenState extends State<ClientVisitsScreen>
     try {
       var photoPath = '';
       if (photo != null) {
-        final directory = await (widget.offlineVisitDirectory ??
-            offlineClientVisitPhotoDirectory)();
+        final directory =
+            await (widget.offlineVisitDirectory ??
+                offlineClientVisitPhotoDirectory)();
         await directory.create(recursive: true);
-        photoPath = '${directory.path}/$idempotencyKey${_photoExtension(photoName)}';
+        photoPath =
+            '${directory.path}/$idempotencyKey${_photoExtension(photoName)}';
         await File(photoPath).writeAsBytes(photo, flush: true);
       }
       await widget.auth.visitQueue.add(
@@ -548,7 +554,7 @@ class _ClientVisitsScreenState extends State<ClientVisitsScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppColors.canvas,
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: const Text('Kunjungan Client'),
         backgroundColor: AppColors.surface,
@@ -682,7 +688,9 @@ class _ClientVisitsScreenState extends State<ClientVisitsScreen>
                   ? null
                   : () => unawaited(_syncVisits(retryFailed: true)),
               icon: const Icon(Icons.sync, size: 15),
-              label: Text(_syncingVisits ? 'Menyinkronkan…' : 'Sinkronkan sekarang'),
+              label: Text(
+                _syncingVisits ? 'Menyinkronkan…' : 'Sinkronkan sekarang',
+              ),
             ),
           ),
         ],

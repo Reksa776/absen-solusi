@@ -346,7 +346,7 @@ class _WorkProjectionsScreenState extends State<WorkProjectionsScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppColors.canvas,
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: const Text('Proyeksi Pekerjaan'),
         backgroundColor: AppColors.surface,

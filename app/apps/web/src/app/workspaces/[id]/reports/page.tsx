@@ -4,6 +4,11 @@ import { redirect } from "next/navigation";
 import { getMonthlyReport, listDivisions } from "@absensi/auth";
 
 import { requirePagePermission } from "@/lib/page-auth";
+import {
+  datePartsAtTimeZone,
+  DEFAULT_TIME_ZONE,
+  timeZoneLabel,
+} from "@/lib/time-zone";
 
 export const dynamic = "force-dynamic";
 
@@ -81,9 +86,9 @@ export default async function ReportsPage({
   const { ctx } = await requirePagePermission("attendance.read");
   if (!ctx || ctx.tenantId !== id) redirect("/workspaces?error=forbidden");
 
-  const now = new Date();
-  const year = Number(query.year ?? now.getUTCFullYear());
-  const month = Number(query.month ?? now.getUTCMonth() + 1);
+  const currentDate = datePartsAtTimeZone();
+  const year = Number(query.year ?? currentDate.year);
+  const month = Number(query.month ?? currentDate.month);
   const divisionId = query.divisionId?.trim() || undefined;
   const status = query.status?.trim().toUpperCase() || undefined;
   const report = await getMonthlyReport({
@@ -102,7 +107,7 @@ export default async function ReportsPage({
     : [];
   const selectedDivision = divisions.find((division) => division.id === divisionId);
   const monthLabel = `${report.year}-${String(report.month).padStart(2, "0")}`;
-  const timezone = report.timezone ?? "UTC";
+  const timezone = report.timezone ?? DEFAULT_TIME_ZONE;
   const exportQuery = new URLSearchParams({
     year: String(report.year),
     month: String(report.month),
@@ -120,7 +125,8 @@ export default async function ReportsPage({
           <h1 className="page-title">Rekap bulanan</h1>
           <p className="page-subtitle">
             Periode <span className="mono">{monthLabel}</span> ·{" "}
-            <span className="num">{report.pagination.total}</span> member · Zona waktu {timezone}
+            <span className="num">{report.pagination.total}</span> member ·{" "}
+            {timeZoneLabel(timezone)}
             {selectedDivision ? ` · ${selectedDivision.name}` : ""}
           </p>
         </div>

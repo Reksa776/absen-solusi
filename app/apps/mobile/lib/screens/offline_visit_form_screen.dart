@@ -83,8 +83,7 @@ class _OfflineVisitFormScreenState extends State<OfflineVisitFormScreen> {
     } catch (_) {
       if (!mounted) return;
       setState(
-        () => _locationMessage =
-            'Lokasi GPS belum tersedia. Isi koordinat manual atau simpan tanpa koordinat.',
+        () => _locationMessage = 'Lokasi GPS belum tersedia. Isi koordinat manual atau simpan tanpa koordinat.',
       );
     } finally {
       if (mounted) setState(() => _locating = false);
@@ -153,7 +152,10 @@ class _OfflineVisitFormScreenState extends State<OfflineVisitFormScreen> {
         _showMessage('Koordinat latitude dan longitude harus berupa angka.');
         return;
       }
-      if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
+      if (latitude < -90 ||
+          latitude > 90 ||
+          longitude < -180 ||
+          longitude > 180) {
         _showMessage('Koordinat lokasi tidak valid.');
         return;
       }
@@ -163,8 +165,9 @@ class _OfflineVisitFormScreenState extends State<OfflineVisitFormScreen> {
       final key = createIdempotencyKey();
       var photoPath = '';
       if (_photo != null) {
-        final directory = await (widget.offlineDirectory ??
-            offlineClientVisitPhotoDirectory)();
+        final directory =
+            await (widget.offlineDirectory ??
+                offlineClientVisitPhotoDirectory)();
         await directory.create(recursive: true);
         final extension = _extension(_photoName);
         photoPath = '${directory.path}/$key$extension';
@@ -205,7 +208,7 @@ class _OfflineVisitFormScreenState extends State<OfflineVisitFormScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppColors.canvas,
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: const Text('Input Kunjungan (Offline)'),
         backgroundColor: AppColors.surface,
@@ -225,7 +228,11 @@ class _OfflineVisitFormScreenState extends State<OfflineVisitFormScreen> {
               'Data kunjungan disimpan lokal beserta fotonya. Setelah ada '
               'koneksi dan Anda masuk ke akun, kunjungan dikirim otomatis '
               'ke server (Publik lalu Lokal Kantor).',
-              style: TextStyle(fontSize: 11.5, height: 1.4, color: AppColors.yellowInk),
+              style: TextStyle(
+                fontSize: 11.5,
+                height: 1.4,
+                color: AppColors.yellowInk,
+              ),
             ),
           ),
           const SizedBox(height: 14),
@@ -271,7 +278,9 @@ class _OfflineVisitFormScreenState extends State<OfflineVisitFormScreen> {
               color: _gps == null ? AppColors.yellowSoft : AppColors.greenSoft,
               borderRadius: BorderRadius.circular(10),
               border: Border.all(
-                color: _gps == null ? AppColors.yellowLine : AppColors.greenLine,
+                color: _gps == null
+                    ? AppColors.yellowLine
+                    : AppColors.greenLine,
               ),
             ),
             child: Column(
@@ -279,7 +288,11 @@ class _OfflineVisitFormScreenState extends State<OfflineVisitFormScreen> {
               children: [
                 Row(
                   children: [
-                    const Icon(Icons.my_location, size: 15, color: AppColors.greenDark),
+                    const Icon(
+                      Icons.my_location,
+                      size: 15,
+                      color: AppColors.greenDark,
+                    ),
                     const SizedBox(width: 6),
                     const Expanded(
                       child: Text(
@@ -309,7 +322,10 @@ class _OfflineVisitFormScreenState extends State<OfflineVisitFormScreen> {
                     padding: const EdgeInsets.only(bottom: 6),
                     child: Text(
                       _locationMessage!,
-                      style: const TextStyle(fontSize: 10.5, color: AppColors.yellowInk),
+                      style: const TextStyle(
+                        fontSize: 10.5,
+                        color: AppColors.yellowInk,
+                      ),
                     ),
                   ),
                 Row(
@@ -392,7 +408,10 @@ class _OfflineVisitFormScreenState extends State<OfflineVisitFormScreen> {
               icon: _saving
                   ? const SizedBox.square(
                       dimension: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
                     )
                   : const Icon(Icons.save_outlined, size: 17),
               label: Text(_saving ? 'Menyimpan…' : 'Simpan ke Antrean Lokal'),

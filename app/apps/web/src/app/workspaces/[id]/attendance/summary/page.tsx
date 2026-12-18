@@ -4,6 +4,11 @@ import { redirect } from "next/navigation";
 import { getAttendancePeriodSummary } from "@absensi/auth";
 
 import { requirePagePermission } from "@/lib/page-auth";
+import {
+  dateKeyAtTimeZone,
+  DEFAULT_TIME_ZONE,
+  timeZoneLabel,
+} from "@/lib/time-zone";
 import { PrintButton } from "./print-button";
 
 export const dynamic = "force-dynamic";
@@ -27,10 +32,14 @@ export default async function AttendanceSummaryPage({
   const query = await searchParams;
   const { ctx } = await requirePagePermission("attendance.read");
   if (!ctx || ctx.tenantId !== id) redirect("/workspaces?error=forbidden");
-  const now = new Date();
-  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-  const startDate = validDay(query.startDate) ? query.startDate : day(monthStart);
-  const endDate = validDay(query.endDate) ? query.endDate : day(now);
+  const localToday = dateKeyAtTimeZone();
+  const now = new Date(`${localToday}T12:00:00.000Z`);
+  const [localYear, localMonth] = localToday.split("-").map(Number);
+  const monthStart = new Date(Date.UTC(localYear, localMonth - 1, 1));
+  const startDate = validDay(query.startDate)
+    ? query.startDate
+    : `${localYear}-${String(localMonth).padStart(2, "0")}-01`;
+  const endDate = validDay(query.endDate) ? query.endDate : localToday;
   const summary = await getAttendancePeriodSummary({
     ctx,
     workspaceId: id,
@@ -66,7 +75,7 @@ export default async function AttendanceSummaryPage({
             Periode <span className="mono">{summary.startDate}</span> sampai{" "}
             <span className="mono">{summary.endDate}</span> ·{" "}
             <span className="num">{summary.members.length}</span> karyawan aktif · zona waktu{" "}
-            {summary.timezone ?? "UTC"}.
+            {timeZoneLabel(summary.timezone ?? DEFAULT_TIME_ZONE)}.
           </p>
         </div>
         <div className="btn-row">

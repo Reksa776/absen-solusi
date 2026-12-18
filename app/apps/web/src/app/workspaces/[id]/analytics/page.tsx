@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { ANALYTICS_RANGES, getAnalyticsDashboard } from "@absensi/auth";
 
 import { requirePagePermission } from "@/lib/page-auth";
+import { timeZoneLabel } from "@/lib/time-zone";
 
 export const dynamic = "force-dynamic";
 
@@ -151,7 +152,7 @@ export default async function AnalyticsPage({
           <h1 className="page-title">Dashboard Analytic</h1>
           <p className="page-subtitle">
             Periode {dateLabel(data.startDate)} – {dateLabel(data.endDate)} · Zona
-            waktu {data.timezone} · Waktu kejadian memakai waktu perangkat
+            waktu {timeZoneLabel(data.timezone)} · Waktu kejadian memakai waktu perangkat
             (fallback waktu server)
           </p>
         </div>
@@ -331,7 +332,7 @@ export default async function AnalyticsPage({
                 <div>
                   <h2 className="section-title">Distribusi jam check-in</h2>
                   <p className="section-note">
-                    Jumlah check-in per jam ({data.timezone})
+                    Jumlah check-in per jam ({timeZoneLabel(data.timezone)})
                   </p>
                 </div>
               </div>

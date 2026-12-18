@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api_client.dart';
+import '../core/time_zone.dart';
 import '../models/office_location.dart';
 import '../models/member_device.dart';
 import '../models/organization.dart';
@@ -510,7 +511,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       return SafeArea(bottom: false, child: content);
     }
     return Scaffold(
-      backgroundColor: AppColors.canvas,
+      backgroundColor: Colors.transparent,
       appBar: AppBar(title: const Text('Profil & Pengaturan')),
       body: SafeArea(top: false, child: content),
     );
@@ -1078,7 +1079,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ),
           _infoRow(
             label: 'Zona waktu',
-            value: office?.timezone ?? '—',
+            value: office == null ? '—' : indonesiaZoneLabel(office.timezone),
             mono: true,
           ),
           _infoRow(
@@ -1530,9 +1531,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.sync, size: 16),
-              label: Text(
-                _syncing ? 'Menyinkronkan…' : 'Sinkronkan Sekarang',
-              ),
+              label: Text(_syncing ? 'Menyinkronkan…' : 'Sinkronkan Sekarang'),
             ),
           ],
         ],

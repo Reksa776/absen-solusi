@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api_client.dart';
+import '../core/time_zone.dart';
 import '../models/overtime_schedule.dart';
 import '../models/schedule.dart';
 import '../services/auth_service.dart';
@@ -31,14 +32,7 @@ String _two(int value) => value.toString().padLeft(2, '0');
 String _dateKey(DateTime value) =>
     '${value.year}-${_two(value.month)}-${_two(value.day)}';
 
-String _zoneLabel(String timezone) {
-  return switch (timezone) {
-    'Asia/Jakarta' => 'WIB',
-    'Asia/Makassar' => 'WITA',
-    'Asia/Jayapura' => 'WIT',
-    _ => timezone.isEmpty ? 'WIB' : timezone,
-  };
-}
+String _zoneLabel(String timezone) => indonesiaZoneLabel(timezone);
 
 /// Tab Jadwal: pola kerja mingguan dan jadwal lembur, tanpa open shift.
 class ScheduleTab extends StatefulWidget {
@@ -59,7 +53,10 @@ class _ScheduleTabState extends State<ScheduleTab> {
   bool _loading = true;
   String? _error;
 
-  DateTime get _now => widget.now?.call() ?? DateTime.now();
+  DateTime get _now => dateTimeInZone(
+    widget.now?.call() ?? DateTime.now(),
+    _schedule?.timezone ?? 'Asia/Jakarta',
+  );
 
   DateTime get _today => DateUtils.dateOnly(_now);
 
@@ -736,7 +733,7 @@ class _ScheduleTabState extends State<ScheduleTab> {
   }
 
   Widget _overtimeRow(OvertimeSchedule row) {
-    final local = row.date.toLocal();
+    final local = DateTime(row.date.year, row.date.month, row.date.day);
     return Padding(
       key: Key('schedule-overtime-${row.id}'),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
