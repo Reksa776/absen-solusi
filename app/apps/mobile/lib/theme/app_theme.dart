@@ -1,41 +1,59 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Token warna aplikasi: putih, hijau zamrud, kuning amber.
-/// Tidak memakai gradasi dekoratif maupun glassmorphism.
+/// Token warna aplikasi: kanvas putih lembut, hijau operasional, emas lembut.
+/// Permukaan putih bersih dengan border tipis dan tanpa bayangan berat.
 abstract final class AppColors {
   static const Color surface = Color(0xFFFFFFFF);
-  static const Color canvas = Color(0xFFF7F9F8);
-  static const Color line = Color(0xFFE2E8E4);
+  static const Color canvas = Color(0xFFF8FAF9);
+  static const Color line = Color(0xFFE5EAE7);
   static const Color tableHead = Color(0xFFF1F5F2);
 
-  static const Color teal = Color(0xFF0F766E);
-  static const Color green = Color(0xFF15803D);
-  static const Color greenDark = Color(0xFF166534);
-  static const Color crimson = Color(0xFFDC2626);
-  static const Color greenSoft = Color(0xFFDCFCE7);
-  static const Color greenLine = Color(0xFFBBF7D0);
+  // Hijau operasional.
+  static const Color primary = Color(0xFF0F6E56);
+  static const Color primaryDark = Color(0xFF0B5643);
+  static const Color emerald = Color(0xFF059669);
+  static const Color teal = Color(0xFF0F6E56);
+  static const Color green = Color(0xFF16A34A);
+  static const Color greenDark = Color(0xFF0F6E56);
+  static const Color greenSoft = Color(0xFFE8F7EF);
+  static const Color greenLine = Color(0xFFC6EBD8);
 
+  // Aksen coral/merah untuk Presensi Keluar.
+  static const Color crimson = Color(0xFFD32F2F);
+  static const Color coralEnd = Color(0xFFE11D48);
+  static const Color coralSoft = Color(0xFFFDECEC);
+
+  // Emas lembut untuk badge waktu.
+  static const Color gold = Color(0xFFEAB308);
   static const Color yellow = Color(0xFFEAB308);
   static const Color amber = Color(0xFFF59E0B);
-  static const Color yellowSoft = Color(0xFFFEF9C3);
-  static const Color yellowLine = Color(0xFFFDE047);
-  static const Color yellowInk = Color(0xFF422006);
+  static const Color yellowSoft = Color(0xFFFEF3C7);
+  static const Color yellowLine = Color(0xFFFDE68A);
+  static const Color yellowInk = Color(0xFF92400E);
 
-  static const Color ink = Color(0xFF0F172A);
-  static const Color muted = Color(0xFF475569);
-  static const Color danger = Color(0xFFB91C1C);
-  static const Color dangerSoft = Color(0xFFFEE2E2);
+  // Tint menu aksi cepat.
+  static const Color peachSoft = Color(0xFFFFF1E6);
+  static const Color peachInk = Color(0xFFC2410C);
+  static const Color tealSoft = Color(0xFFE3F5EF);
+  static const Color tealInk = Color(0xFF0F6E56);
+  static const Color indigoSoft = Color(0xFFEEF0FF);
+  static const Color indigoInk = Color(0xFF4F46E5);
+
+  static const Color ink = Color(0xFF0F1E1A);
+  static const Color muted = Color(0xFF5B6B65);
+  static const Color danger = Color(0xFFDC2626);
+  static const Color dangerSoft = Color(0xFFFEECEC);
 }
 
 const List<FontFeature> tabularFigures = [FontFeature.tabularFigures()];
 
 ThemeData buildAppTheme() {
-  final scheme = ColorScheme.fromSeed(seedColor: AppColors.green).copyWith(
-    primary: AppColors.green,
+  final scheme = ColorScheme.fromSeed(seedColor: AppColors.primary).copyWith(
+    primary: AppColors.primary,
     onPrimary: Colors.white,
     primaryContainer: AppColors.greenSoft,
-    onPrimaryContainer: AppColors.greenDark,
-    secondary: AppColors.yellow,
+    onPrimaryContainer: AppColors.primaryDark,
+    secondary: AppColors.gold,
     onSecondary: AppColors.yellowInk,
     secondaryContainer: AppColors.yellowSoft,
     onSecondaryContainer: AppColors.yellowInk,
@@ -56,7 +74,7 @@ ThemeData buildAppTheme() {
       .apply(fontFeatures: tabularFigures);
 
   OutlineInputBorder border(Color color, double width) => OutlineInputBorder(
-    borderRadius: BorderRadius.circular(10),
+    borderRadius: BorderRadius.circular(12),
     borderSide: BorderSide(color: color, width: width),
   );
 
@@ -101,7 +119,7 @@ ThemeData buildAppTheme() {
       ),
     ),
     appBarTheme: const AppBarTheme(
-      backgroundColor: AppColors.surface,
+      backgroundColor: AppColors.canvas,
       foregroundColor: AppColors.ink,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
@@ -131,14 +149,14 @@ ThemeData buildAppTheme() {
           fontSize: 11,
           fontWeight: FontWeight.w700,
           letterSpacing: 0.1,
-          color: selected ? AppColors.greenDark : AppColors.muted,
+          color: selected ? AppColors.primaryDark : AppColors.muted,
         );
       }),
       iconTheme: WidgetStateProperty.resolveWith((states) {
         final selected = states.contains(WidgetState.selected);
         return IconThemeData(
           size: 22,
-          color: selected ? AppColors.green : AppColors.muted,
+          color: selected ? AppColors.primary : AppColors.muted,
         );
       }),
     ),
@@ -148,18 +166,18 @@ ThemeData buildAppTheme() {
       margin: EdgeInsets.zero,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(18),
         side: const BorderSide(color: AppColors.line),
       ),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        backgroundColor: AppColors.green,
+        backgroundColor: AppColors.primary,
         foregroundColor: Colors.white,
         disabledBackgroundColor: AppColors.line,
         disabledForegroundColor: AppColors.muted,
         minimumSize: const Size.fromHeight(50),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
       ),
     ),
@@ -168,13 +186,13 @@ ThemeData buildAppTheme() {
         foregroundColor: AppColors.ink,
         side: const BorderSide(color: AppColors.line),
         minimumSize: const Size.fromHeight(48),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
       ),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
-        foregroundColor: AppColors.greenDark,
+        foregroundColor: AppColors.primaryDark,
         textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
       ),
     ),
@@ -192,10 +210,10 @@ ThemeData buildAppTheme() {
       ),
       prefixIconColor: AppColors.muted,
       suffixIconColor: AppColors.muted,
-      border: border(AppColors.line, 1.2),
-      enabledBorder: border(AppColors.line, 1.2),
-      focusedBorder: border(AppColors.green, 1.6),
-      errorBorder: border(AppColors.danger, 1.2),
+      border: border(AppColors.line, 1),
+      enabledBorder: border(AppColors.line, 1),
+      focusedBorder: border(AppColors.primary, 1.6),
+      errorBorder: border(AppColors.danger, 1),
       focusedErrorBorder: border(AppColors.danger, 1.6),
     ),
     dividerTheme: const DividerThemeData(
@@ -207,15 +225,15 @@ ThemeData buildAppTheme() {
       backgroundColor: AppColors.ink,
       contentTextStyle: const TextStyle(color: Colors.white, fontSize: 13),
       behavior: SnackBarBehavior.floating,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
     ),
     progressIndicatorTheme: const ProgressIndicatorThemeData(
-      color: AppColors.green,
+      color: AppColors.primary,
     ),
     checkboxTheme: CheckboxThemeData(
       fillColor: WidgetStateProperty.resolveWith(
         (states) => states.contains(WidgetState.selected)
-            ? AppColors.green
+            ? AppColors.primary
             : Colors.transparent,
       ),
       side: const BorderSide(color: AppColors.muted, width: 1.4),

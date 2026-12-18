@@ -25,6 +25,7 @@ import '../services/location_service.dart';
 import '../services/offline_attendance_queue.dart';
 import '../services/offline_photo_storage.dart';
 import '../services/push_service.dart';
+import '../theme/ambient_waves.dart';
 import '../theme/app_theme.dart';
 import '../widgets/geofence_map.dart' show distanceMeters;
 import '../widgets/work_plan_card.dart';
@@ -1152,25 +1153,31 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         final warnings = _buildWarnings();
         return Scaffold(
           backgroundColor: AppColors.canvas,
-          body: SafeArea(
-            bottom: false,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _buildTopBar(),
-                Expanded(
-                  child: _loading
-                      ? const Center(child: CircularProgressIndicator())
-                      : RefreshIndicator(
-                          color: AppColors.green,
-                          onRefresh: () async {
-                            await widget.auth.api.connection?.refresh();
-                            await _load();
-                            await _syncOffline(retryFailed: true, showMessage: false);
-                          },
-                          child: SingleChildScrollView(
-                            physics: const AlwaysScrollableScrollPhysics(),
-                            padding: const EdgeInsets.fromLTRB(14, 14, 14, 18),
+          body: Stack(
+            children: [
+              const Positioned.fill(child: AmbientWaves()),
+              SafeArea(
+                bottom: false,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _buildTopBar(),
+                    Expanded(
+                      child: _loading
+                          ? const Center(child: CircularProgressIndicator())
+                          : RefreshIndicator(
+                              color: AppColors.primary,
+                              onRefresh: () async {
+                                await widget.auth.api.connection?.refresh();
+                                await _load();
+                                await _syncOffline(
+                                  retryFailed: true,
+                                  showMessage: false,
+                                );
+                              },
+                              child: SingleChildScrollView(
+                                physics: const AlwaysScrollableScrollPhysics(),
+                                padding: const EdgeInsets.fromLTRB(14, 8, 14, 18),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
@@ -1213,13 +1220,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                     color: AppColors.muted,
                                   ),
                                 ),
-                              ],
+                                  ],
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
           bottomNavigationBar: _loading ? null : _buildStickyCta(),
         );
@@ -1229,35 +1238,33 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Widget _buildTopBar() {
     final workspace = widget.auth.activeWorkspace;
+    final email = widget.auth.user?.email ?? workspace?.name ?? 'Absensi';
     final quota = _leaveBalance?.remainingDays;
     return Container(
       key: const Key('home-top-bar'),
-      decoration: const BoxDecoration(
-        color: AppColors.surface,
-        border: Border(bottom: BorderSide(color: AppColors.line)),
-      ),
-      padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
       child: Column(
         children: [
           Row(
             children: [
-              _companyLogo(size: 36, onDark: false),
-              const SizedBox(width: 9),
+              _companyLogo(size: 40, onDark: false),
+              const SizedBox(width: 10),
               Expanded(
                 child: InkWell(
                   key: const Key('home-switch-workspace'),
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(10),
                   onTap: _openWorkspacePicker,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        workspace?.name ?? 'Absensi',
+                        email,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          fontSize: 13,
+                          fontSize: 13.5,
                           fontWeight: FontWeight.w800,
+                          letterSpacing: -0.2,
                           color: AppColors.ink,
                         ),
                       ),
@@ -1278,8 +1285,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 borderRadius: BorderRadius.circular(999),
                 onTap: _openProfile,
                 child: Container(
-                  width: 38,
-                  height: 38,
+                  width: 40,
+                  height: 40,
                   clipBehavior: Clip.antiAlias,
                   decoration: BoxDecoration(
                     color: AppColors.greenSoft,
@@ -1291,9 +1298,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       ? Text(
                           _initials,
                           style: const TextStyle(
-                            fontSize: 13,
+                            fontSize: 13.5,
                             fontWeight: FontWeight.w800,
-                            color: AppColors.greenDark,
+                            color: AppColors.primaryDark,
                           ),
                         )
                       : Image.memory(_avatarBytes!, fit: BoxFit.cover),
@@ -1301,13 +1308,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
             ],
           ),
-          const SizedBox(height: 7),
+          const SizedBox(height: 9),
           Row(
             children: [
               Expanded(
                 child: InkWell(
                   key: const Key('home-profile-name'),
-                  borderRadius: BorderRadius.circular(6),
+                  borderRadius: BorderRadius.circular(8),
                   onTap: _openProfile,
                   child: Row(
                     children: [
@@ -1317,17 +1324,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                            fontSize: 15,
+                            fontSize: 17,
                             fontWeight: FontWeight.w800,
-                            letterSpacing: -0.2,
+                            letterSpacing: -0.3,
                             color: AppColors.ink,
                           ),
                         ),
                       ),
-                      const SizedBox(width: 3),
+                      const SizedBox(width: 2),
                       const Icon(
-                        Icons.chevron_right,
-                        size: 15,
+                        Icons.chevron_right_rounded,
+                        size: 18,
                         color: AppColors.muted,
                       ),
                     ],
@@ -1348,7 +1355,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ],
           ),
           if (widget.auth.api.connection != null) ...[
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             Align(
               alignment: Alignment.centerLeft,
               child: _connectionBadge(widget.auth.api.connection!),
@@ -1356,28 +1363,38 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ],
           if (widget.auth.isOfflineSession) ...[
             const SizedBox(height: 6),
-            Container(
-              key: const Key('offline-session-badge'),
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                color: AppColors.yellowSoft,
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: AppColors.yellowLine),
-              ),
-              child: const Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.cloud_off, size: 11, color: AppColors.yellowInk),
-                  SizedBox(width: 4),
-                  Text(
-                    'Sesi offline · sinkron otomatis saat terhubung',
-                    style: TextStyle(
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.w700,
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Container(
+                key: const Key('offline-session-badge'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 9,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.yellowSoft,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: AppColors.yellowLine),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.cloud_off,
+                      size: 11,
                       color: AppColors.yellowInk,
                     ),
-                  ),
-                ],
+                    SizedBox(width: 4),
+                    Text(
+                      'Sesi offline · sinkron otomatis saat terhubung',
+                      style: TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.yellowInk,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ],
@@ -1392,18 +1409,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final foreground = offline
         ? AppColors.danger
         : local
-        ? AppColors.yellowInk
-        : AppColors.greenDark;
+        ? AppColors.primary
+        : AppColors.yellowInk;
     final background = offline
         ? AppColors.dangerSoft
         : local
-        ? AppColors.yellowSoft
-        : AppColors.greenSoft;
+        ? AppColors.greenSoft
+        : AppColors.yellowSoft;
     final border = offline
-        ? AppColors.danger.withValues(alpha: 0.28)
+        ? AppColors.danger.withValues(alpha: 0.24)
         : local
-        ? AppColors.yellowLine
-        : AppColors.greenLine;
+        ? AppColors.greenLine
+        : AppColors.yellowLine;
     return Tooltip(
       message: connection.isOffline
           ? 'Tidak ada endpoint yang dapat dijangkau'
@@ -1413,7 +1430,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         borderRadius: BorderRadius.circular(999),
         onTap: () => unawaited(connection.refresh()),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
           decoration: BoxDecoration(
             color: background,
             borderRadius: BorderRadius.circular(999),
@@ -1422,26 +1439,31 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                offline
-                    ? Icons.cloud_off
-                    : local
-                    ? Icons.wifi_tethering
-                    : Icons.cloud_done_outlined,
-                size: 11,
-                color: foreground,
+              Container(
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: offline
+                      ? AppColors.danger
+                      : local
+                      ? AppColors.green
+                      : AppColors.gold,
+                ),
               ),
-              const SizedBox(width: 4),
-              Text(
-                connection.endpointDisplay,
-                key: const Key('home-connection-endpoint'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 9.5,
-                  fontWeight: FontWeight.w700,
-                  color: foreground,
-                  fontFeatures: tabularFigures,
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  connection.endpointDisplay,
+                  key: const Key('home-connection-endpoint'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    color: foreground,
+                    fontFeatures: tabularFigures,
+                  ),
                 ),
               ),
             ],
@@ -1500,16 +1522,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }) {
     return Container(
       key: key,
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        color: AppColors.tableHead,
+        color: AppColors.surface,
         borderRadius: BorderRadius.circular(999),
         border: Border.all(color: AppColors.line),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 11, color: AppColors.muted),
+          Icon(icon, size: 11, color: AppColors.primary),
           const SizedBox(width: 4),
           Text(
             text,
@@ -1541,70 +1563,104 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final checkIn = _firstOf((log) => log.isCheckIn);
     final broadcast = _broadcasts.isEmpty ? null : _broadcasts.first;
     final workspace = widget.auth.activeWorkspace;
+    final email = widget.auth.user?.email ?? workspace?.name ?? 'Absensi';
 
     return Container(
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(color: AppColors.line),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Material(
-            color: AppColors.teal,
-            child: InkWell(
-              key: const Key('home-broadcast-banner'),
-              onTap: broadcast == null ? null : _openBroadcasts,
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Row(
-                  children: [
-                    _companyLogo(size: 38, onDark: true),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            workspace?.name ?? 'Absensi',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w800,
-                              color: Colors.white,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            broadcast?.title ??
-                                'Portal absensi dan jadwal kerja karyawan.',
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              height: 1.3,
-                              color: Colors.white.withValues(alpha: 0.88),
-                            ),
-                          ),
-                        ],
+          DecoratedBox(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFFE9F8F0), Color(0xFFDCF3E8)],
+              ),
+            ),
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                key: const Key('home-broadcast-banner'),
+                onTap: broadcast == null ? null : _openBroadcasts,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 13, 14, 13),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: AppColors.primary,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        alignment: Alignment.center,
+                        child: const Icon(
+                          Icons.business_outlined,
+                          size: 20,
+                          color: Colors.white,
+                        ),
                       ),
-                    ),
-                    if (broadcast != null)
-                      Icon(
-                        Icons.chevron_right,
-                        size: 18,
-                        color: Colors.white.withValues(alpha: 0.75),
+                      const SizedBox(width: 11),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (workspace != null)
+                              Text(
+                                workspace.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.muted,
+                                ),
+                              ),
+                            Text(
+                              email,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.primaryDark,
+                              ),
+                            ),
+                            const SizedBox(height: 1),
+                            Text(
+                              broadcast?.title ??
+                                  'Portal absensi dan jadwal kerja karyawan.',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 10.5,
+                                height: 1.3,
+                                color: AppColors.muted,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                  ],
+                      if (broadcast != null)
+                        const Icon(
+                          Icons.chevron_right,
+                          size: 18,
+                          color: AppColors.muted,
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 15),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -1614,7 +1670,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       child: Text(
                         'Jadwal Anda Hari Ini',
                         style: TextStyle(
-                          fontSize: 11,
+                          fontSize: 11.5,
                           fontWeight: FontWeight.w600,
                           color: AppColors.muted,
                         ),
@@ -1622,8 +1678,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ),
                     Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
+                        horizontal: 9,
+                        vertical: 4,
                       ),
                       decoration: BoxDecoration(
                         color: isWorkday
@@ -1639,17 +1695,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       child: Text(
                         isWorkday ? 'Hari Kerja' : 'Hari Libur',
                         style: TextStyle(
-                          fontSize: 9,
+                          fontSize: 9.5,
                           fontWeight: FontWeight.w700,
                           color: isWorkday
-                              ? AppColors.greenDark
+                              ? AppColors.primaryDark
                               : AppColors.muted,
                         ),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 5),
+                const SizedBox(height: 7),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
@@ -1659,10 +1715,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          fontSize: 24,
+                          fontSize: 26,
                           height: 1.1,
                           fontWeight: FontWeight.w800,
-                          letterSpacing: -0.6,
+                          letterSpacing: -0.7,
                           color: AppColors.ink,
                           fontFeatures: tabularFigures,
                         ),
@@ -1672,8 +1728,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       const SizedBox(width: 8),
                       Container(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 3,
+                          horizontal: 8,
+                          vertical: 4,
                         ),
                         decoration: BoxDecoration(
                           color: AppColors.yellowSoft,
@@ -1683,7 +1739,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         child: Text(
                           '$tolerance menit',
                           style: const TextStyle(
-                            fontSize: 9,
+                            fontSize: 9.5,
                             fontWeight: FontWeight.w700,
                             color: AppColors.yellowInk,
                             fontFeatures: tabularFigures,
@@ -1693,7 +1749,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ],
                   ],
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 5),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -1719,16 +1775,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ),
                   ],
                 ),
-                const SizedBox(height: 11),
+                const SizedBox(height: 13),
                 Container(
                   key: const Key('home-checkin-strip'),
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 8,
+                    horizontal: 12,
+                    vertical: 10,
                   ),
                   decoration: BoxDecoration(
-                    color: AppColors.greenDark,
-                    borderRadius: BorderRadius.circular(10),
+                    color: AppColors.primary,
+                    borderRadius: BorderRadius.circular(14),
                   ),
                   child: Row(
                     children: [
@@ -1736,10 +1792,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         checkIn == null
                             ? Icons.login
                             : Icons.check_circle_outline,
-                        size: 15,
+                        size: 18,
                         color: Colors.white,
                       ),
-                      const SizedBox(width: 7),
+                      const SizedBox(width: 9),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1747,9 +1803,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             Text(
                               'Status hari ini',
                               style: TextStyle(
-                                fontSize: 8.5,
+                                fontSize: 9,
                                 fontWeight: FontWeight.w600,
-                                color: Colors.white.withValues(alpha: 0.72),
+                                color: Colors.white.withValues(alpha: 0.78),
                               ),
                             ),
                             const SizedBox(height: 1),
@@ -1762,7 +1818,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
-                                fontSize: 11,
+                                fontSize: 12,
                                 height: 1.25,
                                 fontWeight: FontWeight.w700,
                                 color: Colors.white,
@@ -1787,10 +1843,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final services = _services();
     final visible = _showMoreServices ? services : services.take(4).toList();
     return Container(
-      padding: const EdgeInsets.fromLTRB(10, 12, 10, 6),
+      padding: const EdgeInsets.fromLTRB(10, 12, 10, 10),
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(color: AppColors.line),
       ),
       child: Column(
@@ -1808,23 +1864,40 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             itemCount: visible.length,
             itemBuilder: (context, index) => _serviceTile(visible[index]),
           ),
-          TextButton.icon(
+          const SizedBox(height: 4),
+          InkWell(
             key: const Key('home-services-toggle'),
-            onPressed: () =>
+            borderRadius: BorderRadius.circular(12),
+            onTap: () =>
                 setState(() => _showMoreServices = !_showMoreServices),
-            style: TextButton.styleFrom(
-              minimumSize: const Size(0, 32),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              textStyle: const TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
+            child: Container(
+              height: 36,
+              decoration: BoxDecoration(
+                color: AppColors.canvas,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppColors.line),
+              ),
+              alignment: Alignment.center,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    _showMoreServices ? Icons.expand_less : Icons.expand_more,
+                    size: 17,
+                    color: AppColors.primaryDark,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    _showMoreServices ? 'Tutup' : 'Lainnya',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.primaryDark,
+                    ),
+                  ),
+                ],
               ),
             ),
-            icon: Icon(
-              _showMoreServices ? Icons.expand_less : Icons.expand_more,
-              size: 17,
-            ),
-            label: Text(_showMoreServices ? 'Tutup' : 'Lainnya'),
           ),
         ],
       ),
@@ -1834,22 +1907,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Widget _serviceTile(_ServiceItem item) {
     return InkWell(
       key: Key(item.key),
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(14),
       onTap: item.onTap,
       child: Column(
         mainAxisAlignment: MainAxisAlignment.start,
         children: [
           Container(
-            width: 44,
-            height: 44,
+            width: 46,
+            height: 46,
             decoration: BoxDecoration(
-              color: AppColors.tableHead,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppColors.line),
+              color: item.tint,
+              borderRadius: BorderRadius.circular(14),
             ),
-            child: Icon(item.icon, size: 20, color: AppColors.ink),
+            child: Icon(item.icon, size: 21, color: item.foreground),
           ),
-          const SizedBox(height: 5),
+          const SizedBox(height: 6),
           Text(
             item.label,
             maxLines: 2,
@@ -1873,66 +1945,88 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         key: 'service-lembur',
         label: 'Lembur',
         icon: Icons.more_time_outlined,
+        tint: AppColors.peachSoft,
+        foreground: AppColors.peachInk,
         onTap: () => _openPage(EmployeeRequestsScreen(auth: widget.auth)),
       ),
       _ServiceItem(
         key: 'service-cuti',
         label: 'Cuti',
         icon: Icons.beach_access_outlined,
+        tint: AppColors.tealSoft,
+        foreground: AppColors.tealInk,
         onTap: () => _openPage(LeaveFormScreen(auth: widget.auth)),
       ),
       _ServiceItem(
         key: 'service-izin',
         label: 'Izin',
         icon: Icons.badge_outlined,
+        tint: AppColors.yellowSoft,
+        foreground: AppColors.yellowInk,
         onTap: () => _openPage(WorkPermitFormScreen(auth: widget.auth)),
       ),
       _ServiceItem(
         key: 'service-proyeksi',
         label: 'Proyeksi',
         icon: Icons.track_changes_outlined,
+        tint: AppColors.indigoSoft,
+        foreground: AppColors.indigoInk,
         onTap: () => _openPage(WorkProjectionsScreen(auth: widget.auth)),
       ),
       _ServiceItem(
         key: 'service-kunjungan',
         label: 'Kunjungan Klien',
         icon: Icons.location_on_outlined,
+        tint: AppColors.greenSoft,
+        foreground: AppColors.primaryDark,
         onTap: () => _openPage(ClientVisitsScreen(auth: widget.auth)),
       ),
       _ServiceItem(
         key: 'service-kalender',
         label: 'Kalender Libur',
         icon: Icons.event_busy_outlined,
+        tint: AppColors.tealSoft,
+        foreground: AppColors.tealInk,
         onTap: () => _openPage(ScheduleScreen(auth: widget.auth)),
       ),
       _ServiceItem(
         key: 'service-slip',
         label: 'Slip Gaji',
         icon: Icons.receipt_long_outlined,
+        tint: AppColors.peachSoft,
+        foreground: AppColors.peachInk,
         onTap: () => _openPage(PayslipsScreen(auth: widget.auth)),
       ),
       _ServiceItem(
         key: 'service-surat-peringatan',
         label: 'Surat Peringatan',
         icon: Icons.gpp_maybe_outlined,
+        tint: AppColors.dangerSoft,
+        foreground: AppColors.danger,
         onTap: () => _openPage(WarningLettersScreen(auth: widget.auth)),
       ),
       _ServiceItem(
         key: 'service-revisi',
         label: 'Revisi Presensi',
         icon: Icons.edit_calendar_outlined,
+        tint: AppColors.yellowSoft,
+        foreground: AppColors.yellowInk,
         onTap: _openCorrection,
       ),
       _ServiceItem(
         key: 'service-broadcast',
         label: 'Broadcast',
         icon: Icons.campaign_outlined,
+        tint: AppColors.indigoSoft,
+        foreground: AppColors.indigoInk,
         onTap: () => _openPage(BroadcastsScreen(auth: widget.auth)),
       ),
       _ServiceItem(
         key: 'service-profil',
         label: 'Profil Saya',
         icon: Icons.person_outline_rounded,
+        tint: AppColors.greenSoft,
+        foreground: AppColors.primaryDark,
         onTap: _openProfile,
       ),
     ];
@@ -1942,35 +2036,34 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return Material(
       key: const Key('home-attendance-summary'),
       color: AppColors.surface,
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(18),
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
-        borderRadius: BorderRadius.circular(12),
         onTap:
             widget.onOpenActivity ??
             () => _openPage(HistoryScreen(auth: widget.auth)),
         child: Container(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(18),
             border: Border.all(color: AppColors.line),
           ),
           child: Row(
             children: [
               Container(
-                width: 38,
-                height: 38,
+                width: 40,
+                height: 40,
                 decoration: BoxDecoration(
                   color: AppColors.greenSoft,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: AppColors.greenLine),
+                  borderRadius: BorderRadius.circular(12),
                 ),
                 child: const Icon(
                   Icons.insert_chart_outlined,
-                  size: 19,
-                  color: AppColors.greenDark,
+                  size: 20,
+                  color: AppColors.primary,
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 11),
               const Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1978,7 +2071,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     Text(
                       'Ringkasan Kehadiran',
                       style: TextStyle(
-                        fontSize: 12.5,
+                        fontSize: 13,
                         fontWeight: FontWeight.w800,
                         color: AppColors.ink,
                       ),
@@ -1999,15 +2092,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
               const SizedBox(width: 8),
               Container(
-                width: 26,
-                height: 26,
+                width: 32,
+                height: 32,
                 decoration: const BoxDecoration(
-                  color: AppColors.green,
+                  color: AppColors.primary,
                   shape: BoxShape.circle,
                 ),
                 child: const Icon(
                   Icons.arrow_outward,
-                  size: 14,
+                  size: 16,
                   color: Colors.white,
                 ),
               ),
@@ -2036,7 +2129,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         color: AppColors.surface,
         border: Border(top: BorderSide(color: AppColors.line)),
       ),
-      padding: const EdgeInsets.fromLTRB(14, 7, 14, 9),
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -2045,7 +2138,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               Expanded(
                 child: InkWell(
                   key: const Key('home-mode-select'),
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(10),
                   onTap: busy ? null : _openModeSheet,
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 3),
@@ -2059,8 +2152,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               : _workMode == 'WFC'
                               ? Icons.local_cafe_outlined
                               : Icons.business_outlined,
-                          size: 15,
-                          color: AppColors.muted,
+                          size: 16,
+                          color: AppColors.primary,
                         ),
                         const SizedBox(width: 6),
                         Flexible(
@@ -2068,7 +2161,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               const Text(
-                                'Mode presensi',
+                                'Mode presensi:',
                                 style: TextStyle(
                                   fontSize: 8.5,
                                   color: AppColors.muted,
@@ -2079,8 +2172,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w700,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
                                   color: AppColors.ink,
                                 ),
                               ),
@@ -2096,15 +2189,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               _locationPill(),
             ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 7),
           SizedBox(
-            height: 50,
+            height: 54,
             child: FilledButton.icon(
               key: const Key('attendance-submit'),
               style: FilledButton.styleFrom(
                 backgroundColor: action == 'CHECK_OUT'
                     ? AppColors.crimson
-                    : AppColors.green,
+                    : AppColors.primary,
                 foregroundColor: Colors.white,
                 disabledBackgroundColor: AppColors.line,
                 disabledForegroundColor: AppColors.muted,
@@ -2112,8 +2205,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   borderRadius: BorderRadius.circular(999),
                 ),
                 textStyle: const TextStyle(
-                  fontSize: 14,
+                  fontSize: 15,
                   fontWeight: FontWeight.w800,
+                  letterSpacing: 0.1,
                 ),
               ),
               onPressed: busy || blocked ? null : _startAttendance,
@@ -2127,7 +2221,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     )
                   : Icon(
                       action == 'CHECK_OUT' ? Icons.logout : Icons.login,
-                      size: 18,
+                      size: 19,
                     ),
               label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
@@ -2143,16 +2237,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final foreground = neutral
         ? AppColors.muted
         : positive
-        ? AppColors.greenDark
+        ? AppColors.primaryDark
         : AppColors.yellowInk;
     final distance = _distance;
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 156),
+      constraints: const BoxConstraints(maxWidth: 166),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
         decoration: BoxDecoration(
           color: neutral
-              ? AppColors.tableHead
+              ? AppColors.surface
               : positive
               ? AppColors.greenSoft
               : AppColors.yellowSoft,
@@ -2169,8 +2263,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 5,
-              height: 5,
+              width: 6,
+              height: 6,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: neutral
@@ -2553,10 +2647,14 @@ class _ServiceItem {
     required this.label,
     required this.icon,
     required this.onTap,
+    this.tint = AppColors.tableHead,
+    this.foreground = AppColors.ink,
   });
 
   final String key;
   final String label;
   final IconData icon;
   final VoidCallback onTap;
+  final Color tint;
+  final Color foreground;
 }
