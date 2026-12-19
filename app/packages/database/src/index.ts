@@ -1,6 +1,7 @@
 export {
   createPrismaClient,
   disconnectPrisma,
+  initializeDatabase,
   systemDb,
   type AppPrismaClient,
 } from "./client.js";

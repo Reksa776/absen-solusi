@@ -45,10 +45,7 @@ class ConnectionManager extends ChangeNotifier {
     }
     if (config.localUrl != null) {
       targets.add(
-        EndpointTarget(
-          route: ConnectionRoute.local,
-          baseUrl: config.localUrl!,
-        ),
+        EndpointTarget(route: ConnectionRoute.local, baseUrl: config.localUrl!),
       );
     }
     _active = targets.first;
@@ -121,13 +118,14 @@ class ConnectionManager extends ChangeNotifier {
     try {
       final response = await _probeClient
           .get(
-            Uri.parse('${target.baseUrl}/api/health'),
-            headers: const {'accept': 'application/json', 'connection': 'close'},
+            Uri.parse('${target.baseUrl}/api/health/ready'),
+            headers: const {
+              'accept': 'application/json',
+              'connection': 'close',
+            },
           )
           .timeout(probeTimeout);
-      final reachable = target.route == ConnectionRoute.public
-          ? _isSuccessStatus(response.statusCode)
-          : response.statusCode >= 200 && response.statusCode < 400;
+      final reachable = _isSuccessStatus(response.statusCode);
       if (reachable) return true;
       _lastError = '${target.label}: HTTP ${response.statusCode}';
       return false;
@@ -138,7 +136,6 @@ class ConnectionManager extends ChangeNotifier {
   }
 
   void activate(EndpointTarget target) {
-    _lastProbeAt = _now();
     _lastError = null;
     _setActive(target);
   }
@@ -150,7 +147,8 @@ class ConnectionManager extends ChangeNotifier {
   }
 
   void _setActive(EndpointTarget target) {
-    final changed = _route != target.route || _active?.baseUrl != target.baseUrl;
+    final changed =
+        _route != target.route || _active?.baseUrl != target.baseUrl;
     _active = target;
     _route = target.route;
     if (changed) notifyListeners();
@@ -164,7 +162,9 @@ class ConnectionManager extends ChangeNotifier {
 }
 
 class ConnectionUnavailableException implements Exception {
-  const ConnectionUnavailableException([this.message = 'Tidak ada koneksi ke server']);
+  const ConnectionUnavailableException([
+    this.message = 'Tidak ada koneksi ke server',
+  ]);
 
   final String message;
 
@@ -172,9 +172,8 @@ class ConnectionUnavailableException implements Exception {
   String toString() => message;
 }
 
-/// Klien HTTP yang mencoba endpoint aktif lalu failover ke endpoint lain
-/// (Publik -> Lokal Kantor) saat gagal jaringan/timeout/TLS atau respons
-/// Publik berstatus selain 200/201.
+/// Permintaan baca dapat dicoba ulang pada endpoint lain. Penulisan hanya
+/// dikirim sekali karena respons yang hilang belum tentu berarti gagal disimpan.
 class RoutingHttpClient extends http.BaseClient {
   RoutingHttpClient({required http.Client inner, required this.connection}) {
     _inner = inner;
@@ -194,9 +193,8 @@ class RoutingHttpClient extends http.BaseClient {
 
   String _relativePath(Uri original) {
     for (final target in connection.targets) {
-      final prefix = Uri.parse(
-        target.baseUrl,
-      ).path.replaceAll(RegExp(r'/+$'), '');
+      final prefix = Uri.parse(target.baseUrl).path
+          .replaceAll(RegExp(r'/+$'), '');
       if (prefix.isNotEmpty && original.path.startsWith('$prefix/')) {
         return original.path.substring(prefix.length);
       }
@@ -220,21 +218,24 @@ class RoutingHttpClient extends http.BaseClient {
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     final bodyBytes = await request.finalize().toBytes();
-    final active = await connection.ensureEndpoint();
+    final canRetry = request.method == 'GET' || request.method == 'HEAD';
+    final active = await connection.ensureEndpoint(refresh: !canRetry);
     if (active == null) {
       throw const ConnectionUnavailableException();
     }
     final relativePath = _relativePath(request.url);
     final candidates = <EndpointTarget>[active];
     for (final target in connection.targets) {
-      if (!candidates.any((item) => item.route == target.route)) {
+      if (canRetry && !candidates.any((item) => item.route == target.route)) {
         candidates.add(target);
       }
     }
     final isUpload =
         bodyBytes.length > 64 * 1024 ||
         (request.headers['content-type']?.contains('multipart') ?? false);
-    final timeout = isUpload ? connection.uploadTimeout : connection.requestTimeout;
+    final timeout = isUpload
+        ? connection.uploadTimeout
+        : connection.requestTimeout;
 
     Object? lastError;
     for (var index = 0; index < candidates.length; index += 1) {
@@ -249,8 +250,8 @@ class RoutingHttpClient extends http.BaseClient {
       try {
         final response = await _inner.send(cloned).timeout(timeout);
         final retryOnStatus =
-            target.route == ConnectionRoute.public &&
-            !_isSuccessStatus(response.statusCode) &&
+            canRetry &&
+            const {502, 503, 504}.contains(response.statusCode) &&
             index < candidates.length - 1;
         if (retryOnStatus) {
           try {
@@ -277,7 +278,8 @@ class RoutingHttpClient extends http.BaseClient {
       } catch (error) {
         if (!_isNetworkError(error)) rethrow;
         lastError = error;
-        // Lanjut ke kandidat berikutnya (Publik gagal -> Lokal Kantor).
+        connection.markOffline(error.toString());
+        // Penulisan yang sudah dikirim tidak diulang otomatis.
       }
     }
     final message = lastError?.toString() ?? 'Semua endpoint gagal dijangkau';

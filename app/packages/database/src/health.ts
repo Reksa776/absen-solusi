@@ -1,13 +1,16 @@
 import { ALL_PERMISSIONS, assertPermissionCatalog } from "@absensi/permissions";
 
 import type { PrismaClient } from "./generated/prisma/client.js";
-import { systemDb } from "./client.js";
+import { isDatabaseWritable, systemDb } from "./client.js";
 
 /** Liveness database: satu SELECT 1, tanpa menyentuh tabel tenant. */
 export async function checkDatabaseHealth(
   client: PrismaClient = systemDb(),
 ): Promise<boolean> {
   try {
+    if (process.env.DATABASE_FAILOVER_ENABLED === "true") {
+      return await isDatabaseWritable(client);
+    }
     await client.$queryRaw`SELECT 1`;
     return true;
   } catch {

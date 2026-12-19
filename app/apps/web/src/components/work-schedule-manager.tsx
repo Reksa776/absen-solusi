@@ -37,8 +37,10 @@ export function WorkScheduleManager({
 }) {
   const router = useRouter();
   const activePatterns = patterns.filter((pattern) => pattern.isActive);
+  const assignedMemberIds = new Set(assignments.map((assignment) => assignment.memberId));
+  const availableMembers = members.filter((member) => !assignedMemberIds.has(member.id));
   const [modal, setModal] = useState(false);
-  const [memberId, setMemberId] = useState(members[0]?.id ?? "");
+  const [memberId, setMemberId] = useState("");
   const [workPatternId, setWorkPatternId] = useState(activePatterns[0]?.id ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -46,6 +48,7 @@ export function WorkScheduleManager({
 
   async function assign(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!availableMembers.some((member) => member.id === memberId) || !workPatternId) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -54,6 +57,7 @@ export function WorkScheduleManager({
         memberId,
         workPatternId,
       });
+      setMemberId("");
       setNotice("Penugasan pola kerja disimpan.");
       router.refresh();
     } catch (caught) {
@@ -100,7 +104,7 @@ export function WorkScheduleManager({
           <div>
             <h2 className="section-title">Penugasan pola kerja</h2>
             <p className="section-note">
-              Satu karyawan memiliki satu pola kerja aktif. Penugasan baru menggantikan pola sebelumnya.
+              Pilih karyawan yang belum memiliki pola kerja. Untuk mengganti pola, hapus penugasan lama terlebih dahulu.
             </p>
           </div>
           {canManage ? (
@@ -113,8 +117,16 @@ export function WorkScheduleManager({
           <form onSubmit={assign} className="form-row" style={{ marginTop: "0.9rem" }}>
             <label className="field" style={{ flex: "1 1 14rem" }}>
               Karyawan
-              <select value={memberId} onChange={(event) => setMemberId(event.target.value)}>
-                {members.map((member) => (
+              <select
+                value={memberId}
+                onChange={(event) => setMemberId(event.target.value)}
+                disabled={busy || availableMembers.length === 0}
+                required
+              >
+                <option value="">
+                  {availableMembers.length ? "Pilih karyawan" : "Semua karyawan sudah memiliki pola kerja"}
+                </option>
+                {availableMembers.map((member) => (
                   <option key={member.id} value={member.id}>
                     {member.name}
                     {member.divisionName ? ` - ${member.divisionName}` : ""}
@@ -138,7 +150,7 @@ export function WorkScheduleManager({
             <button
               type="submit"
               className="btn btn--primary"
-              disabled={busy || !memberId || !workPatternId}
+              disabled={busy || !availableMembers.some((member) => member.id === memberId) || !workPatternId}
             >
               Simpan penugasan
             </button>

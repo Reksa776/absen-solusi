@@ -18,7 +18,7 @@ import {
   logger,
   requirePermission,
 } from "@absensi/auth";
-import { writeAudit } from "@absensi/database";
+import { initializeDatabase, writeAudit } from "@absensi/database";
 import Busboy from "busboy";
 import next from "next";
 
@@ -395,6 +395,7 @@ function serveApk(request, response) {
     .pipe(response);
 }
 
+await initializeDatabase();
 const app = next({ dev: false, dir: process.cwd() });
 await app.prepare();
 const handle = app.getRequestHandler();

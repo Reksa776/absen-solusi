@@ -66,63 +66,69 @@ void main() {
     expect(manager.routeLabel, 'Offline');
   });
 
-  test('request gagal di Publik otomatis diulang ke Lokal Kantor', () async {
-    final manager = ConnectionManager(
-      config: config(),
-      probeClient: MockClient((request) async {
-        if (request.url.host == 'public.test' && request.url.path == '/api/health') {
+  test(
+    'request baca gagal di Publik otomatis diulang ke Lokal Kantor',
+    () async {
+      final manager = ConnectionManager(
+        config: config(),
+        probeClient: MockClient((request) async {
+          if (request.url.host == 'public.test' &&
+              request.url.path == '/api/health') {
+            return http.Response('{"status":"ok"}', 200);
+          }
+          if (request.url.host == 'public.test') {
+            throw const SocketException('public mati');
+          }
+          return http.Response('{"ok":true}', 200);
+        }),
+      );
+      final client = RoutingHttpClient(
+        inner: MockClient((request) async {
+          if (request.url.host == 'public.test' &&
+              request.url.path == '/api/health') {
+            return http.Response('{"status":"ok"}', 200);
+          }
+          if (request.url.host == 'public.test') {
+            throw const SocketException('public mati');
+          }
+          expect(request.method, 'GET');
+          return http.Response('{"ok":true}', 200);
+        }),
+        connection: manager,
+      );
+
+      final response = await client.get(
+        Uri.parse('https://public.test/api/attendance/check-in'),
+      );
+      expect(response.statusCode, 200);
+      expect(manager.route, ConnectionRoute.local);
+      expect(manager.routeLabel, 'Lokal Kantor');
+    },
+  );
+
+  test(
+    'health Publik dengan status selain 200/201 dialihkan ke Lokal Kantor',
+    () async {
+      final probed = <String>[];
+      final manager = ConnectionManager(
+        config: config(),
+        probeClient: MockClient((request) async {
+          probed.add(request.url.host);
+          if (request.url.host == 'public.test') {
+            return http.Response('redirect', 302);
+          }
           return http.Response('{"status":"ok"}', 200);
-        }
-        if (request.url.host == 'public.test') {
-          throw const SocketException('public mati');
-        }
-        return http.Response('{"ok":true}', 200);
-      }),
-    );
-    final client = RoutingHttpClient(
-      inner: MockClient((request) async {
-        if (request.url.host == 'public.test' && request.url.path == '/api/health') {
-          return http.Response('{"status":"ok"}', 200);
-        }
-        if (request.url.host == 'public.test') {
-          throw const SocketException('public mati');
-        }
-        expect(request.method, 'POST');
-        expect(request.body, contains('payload'));
-        return http.Response('{"ok":true}', 200);
-      }),
-      connection: manager,
-    );
+        }),
+      );
 
-    final response = await client.post(
-      Uri.parse('https://public.test/api/attendance/check-in'),
-      body: {'field': 'payload'},
-    );
-    expect(response.statusCode, 200);
-    expect(manager.route, ConnectionRoute.local);
-    expect(manager.routeLabel, 'Lokal Kantor');
-  });
+      final active = await manager.ensureEndpoint(refresh: true);
+      expect(active?.route, ConnectionRoute.local);
+      expect(manager.routeLabel, 'Lokal Kantor');
+      expect(probed, ['public.test', '192.168.1.10']);
+    },
+  );
 
-  test('health Publik dengan status selain 200/201 dialihkan ke Lokal Kantor', () async {
-    final probed = <String>[];
-    final manager = ConnectionManager(
-      config: config(),
-      probeClient: MockClient((request) async {
-        probed.add(request.url.host);
-        if (request.url.host == 'public.test') {
-          return http.Response('redirect', 302);
-        }
-        return http.Response('{"status":"ok"}', 200);
-      }),
-    );
-
-    final active = await manager.ensureEndpoint(refresh: true);
-    expect(active?.route, ConnectionRoute.local);
-    expect(manager.routeLabel, 'Lokal Kantor');
-    expect(probed, ['public.test', '192.168.1.10']);
-  });
-
-  test('respons Publik selain 200/201 diulang ke Lokal Kantor dan status aktif berubah', () async {
+  test('respons gateway pada GET dialihkan ke Lokal Kantor', () async {
     final calls = <String>[];
     final manager = ConnectionManager(
       config: config(),
@@ -134,16 +140,15 @@ void main() {
       inner: MockClient((request) async {
         calls.add('${request.url.host}${request.url.path}');
         if (request.url.host == 'public.test') {
-          return http.Response('server error', 500);
+          return http.Response('gateway error', 503);
         }
         return http.Response('{"ok":true}', 201);
       }),
       connection: manager,
     );
 
-    final response = await client.post(
+    final response = await client.get(
       Uri.parse('https://public.test/api/attendance/check-in'),
-      body: {'field': 'payload'},
     );
     expect(response.statusCode, 201);
     expect(response.body, contains('"ok":true'));
@@ -171,46 +176,47 @@ void main() {
       connection: manager,
     );
 
-    final response = await client.post(
+    final response = await client.get(
       Uri.parse('https://public.test/api/attendance/check-in'),
-      body: {'field': 'payload'},
     );
     expect(response.statusCode, 201);
     expect(calls, ['public.test']);
     expect(manager.route, ConnectionRoute.public);
   });
 
-  test('kedua endpoint non-200/201 tidak loop dan mengembalikan respons Lokal', () async {
-    final calls = <String>[];
-    final manager = ConnectionManager(
-      config: config(),
-      probeClient: MockClient(
-        (_) async => http.Response('{"status":"ok"}', 200),
-      ),
-    );
-    final client = RoutingHttpClient(
-      inner: MockClient((request) async {
-        calls.add(request.url.host);
-        if (request.url.host == 'public.test') {
-          return http.Response('gateway', 503);
-        }
-        return http.Response(
-          '{"error":{"code":"BAD","message":"ditolak"}}',
-          400,
-        );
-      }),
-      connection: manager,
-    );
+  test(
+    'kedua endpoint non-200/201 tidak loop dan mengembalikan respons Lokal',
+    () async {
+      final calls = <String>[];
+      final manager = ConnectionManager(
+        config: config(),
+        probeClient: MockClient(
+          (_) async => http.Response('{"status":"ok"}', 200),
+        ),
+      );
+      final client = RoutingHttpClient(
+        inner: MockClient((request) async {
+          calls.add(request.url.host);
+          if (request.url.host == 'public.test') {
+            return http.Response('gateway', 503);
+          }
+          return http.Response(
+            '{"error":{"code":"BAD","message":"ditolak"}}',
+            400,
+          );
+        }),
+        connection: manager,
+      );
 
-    final response = await client.post(
-      Uri.parse('https://public.test/api/attendance/check-in'),
-      body: {'field': 'payload'},
-    );
-    expect(response.statusCode, 400);
-    expect(response.body, contains('ditolak'));
-    expect(calls, ['public.test', '192.168.1.10']);
-    expect(manager.route, ConnectionRoute.local);
-  });
+      final response = await client.get(
+        Uri.parse('https://public.test/api/attendance/check-in'),
+      );
+      expect(response.statusCode, 400);
+      expect(response.body, contains('ditolak'));
+      expect(calls, ['public.test', '192.168.1.10']);
+      expect(manager.route, ConnectionRoute.local);
+    },
+  );
 
   test('timeout di Publik otomatis diulang ke Lokal Kantor', () async {
     final manager = ConnectionManager(
@@ -238,7 +244,48 @@ void main() {
     expect(manager.routeLabel, 'Lokal Kantor');
   });
 
-  test('multipart dan header utuh saat diulang ke Lokal Kantor', () async {
+  test('penolakan login tidak dialihkan ke server lain', () async {
+    final calls = <String>[];
+    final manager = ConnectionManager(
+      config: config(),
+      probeClient: MockClient((_) async => http.Response('ready', 200)),
+    );
+    final client = RoutingHttpClient(
+      connection: manager,
+      inner: MockClient((request) async {
+        calls.add(request.url.host);
+        return http.Response('invalid credentials', 401);
+      }),
+    );
+    final response = await client.post(
+      Uri.parse('https://public.test/api/auth/login'),
+    );
+    expect(response.statusCode, 401);
+    expect(calls, ['public.test']);
+  });
+
+  test('timeout penulisan tidak mengulang pengajuan', () async {
+    final calls = <String>[];
+    final manager = ConnectionManager(
+      config: config(),
+      probeClient: MockClient((_) async => http.Response('ready', 200)),
+    );
+    final client = RoutingHttpClient(
+      connection: manager,
+      inner: MockClient((request) async {
+        calls.add(request.url.host);
+        throw const SocketException('connection lost');
+      }),
+    );
+    await expectLater(
+      client.post(Uri.parse('https://public.test/api/attendance/check-in')),
+      throwsA(isA<SocketException>()),
+    );
+    expect(calls, ['public.test']);
+    expect(manager.isOffline, true);
+  });
+
+  test('multipart tidak dikirim dua kali saat gateway gagal', () async {
     final manager = ConnectionManager(
       config: config(),
       probeClient: MockClient(
@@ -258,53 +305,52 @@ void main() {
       }),
       connection: manager,
     );
-    final request = http.MultipartRequest(
-      'POST',
-      Uri.parse('https://public.test/api/attendance/check-in'),
-    )
-      ..headers['authorization'] = 'Bearer token-abc'
-      ..headers['idempotency-key'] = 'idem-123'
-      ..fields['latitude'] = '-6.2'
-      ..files.add(
-        http.MultipartFile.fromBytes(
-          'photo',
-          [1, 2, 3, 4],
-          filename: 'attendance.jpg',
-        ),
-      );
+    final request =
+        http.MultipartRequest(
+            'POST',
+            Uri.parse('https://public.test/api/attendance/check-in'),
+          )
+          ..headers['authorization'] = 'Bearer token-abc'
+          ..headers['idempotency-key'] = 'idem-123'
+          ..fields['latitude'] = '-6.2'
+          ..files.add(
+            http.MultipartFile.fromBytes('photo', [
+              1,
+              2,
+              3,
+              4,
+            ], filename: 'attendance.jpg'),
+          );
 
     final response = await client.send(request);
-    expect(response.statusCode, 201);
+    expect(response.statusCode, 502);
     await response.stream.drain<void>();
     expect(publicRequest, isNotNull);
-    expect(localRequest, isNotNull);
-    expect(localRequest!.method, 'POST');
-    expect(localRequest!.url.host, '192.168.1.10');
-    expect(localRequest!.url.path, '/api/attendance/check-in');
-    expect(localRequest!.headers['authorization'], 'Bearer token-abc');
-    expect(localRequest!.headers['idempotency-key'], 'idem-123');
-    expect(
-      localRequest!.headers['content-type'],
-      publicRequest!.headers['content-type'],
-    );
-    expect(localRequest!.bodyBytes, publicRequest!.bodyBytes);
-    expect(manager.route, ConnectionRoute.local);
+    expect(localRequest, isNull);
+    expect(publicRequest!.headers['authorization'], 'Bearer token-abc');
+    expect(publicRequest!.headers['idempotency-key'], 'idem-123');
+    expect(manager.route, ConnectionRoute.public);
   });
 
-  test('request saat semua endpoint offline gagal cepat tanpa menggantung', () async {
-    final manager = ConnectionManager(
-      config: config(),
-      probeClient: MockClient((_) async => throw const SocketException('down')),
-    );
-    final client = RoutingHttpClient(
-      inner: MockClient((_) async => throw const SocketException('down')),
-      connection: manager,
-    );
+  test(
+    'request saat semua endpoint offline gagal cepat tanpa menggantung',
+    () async {
+      final manager = ConnectionManager(
+        config: config(),
+        probeClient: MockClient(
+          (_) async => throw const SocketException('down'),
+        ),
+      );
+      final client = RoutingHttpClient(
+        inner: MockClient((_) async => throw const SocketException('down')),
+        connection: manager,
+      );
 
-    await expectLater(
-      client.get(Uri.parse('https://public.test/api/attendance/me')),
-      throwsA(isA<ConnectionUnavailableException>()),
-    );
-    expect(manager.isOffline, true);
-  });
+      await expectLater(
+        client.get(Uri.parse('https://public.test/api/attendance/me')),
+        throwsA(isA<ConnectionUnavailableException>()),
+      );
+      expect(manager.isOffline, true);
+    },
+  );
 }

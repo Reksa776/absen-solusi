@@ -5,7 +5,7 @@ import {
   purgeStaleDeviceTokens,
   sendAttendanceRemindersForDate,
 } from "@absensi/auth";
-import { retryAuditOutbox, systemDb } from "@absensi/database";
+import { initializeDatabase, retryAuditOutbox, systemDb } from "@absensi/database";
 
 import {
   DEFAULT_INTERVAL_MS,
@@ -147,6 +147,7 @@ export function startWorker(): WorkerHandle {
 
 const entry = process.argv[1];
 if (entry && import.meta.url === pathToFileURL(entry).href) {
+  await initializeDatabase();
   startWorker();
   console.log(
     JSON.stringify({
