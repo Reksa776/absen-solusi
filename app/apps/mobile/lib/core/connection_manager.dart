@@ -75,9 +75,8 @@ class ConnectionManager extends ChangeNotifier {
 
   String get endpointDisplay {
     if (isOffline) return 'Offline';
-    final uri = Uri.parse(active.baseUrl);
-    final host = uri.hasPort ? '${uri.host}:${uri.port}' : uri.host;
-    return '${active.label} · $host';
+    final route = active.route == ConnectionRoute.local ? 'Lokal' : 'Publik';
+    return '$route · Online';
   }
 
   Future<EndpointTarget?> ensureEndpoint({bool refresh = false}) {

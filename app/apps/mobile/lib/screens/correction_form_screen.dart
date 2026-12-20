@@ -74,18 +74,25 @@ class _CorrectionFormScreenState extends State<CorrectionFormScreen> {
     super.initState();
     final now = _nowInZone;
     _date = DateUtils.dateOnly(
-      dateTimeInZone(widget.initialDate ?? now.subtract(const Duration(days: 1)), widget.timezone),
+      dateTimeInZone(
+        widget.initialDate ?? now.subtract(const Duration(days: 1)),
+        widget.timezone,
+      ),
     );
     _kind = widget.initialKind ?? 'LUPA_CHECK_IN';
     _logType =
         widget.logType ??
         (_kind == 'LUPA_CHECK_OUT' ? 'CHECK_OUT' : 'CHECK_IN');
-    _checkIn = TimeOfDay.fromDateTime(widget.initialCheckInTime == null
-        ? DateTime(2000, 1, 1, 9)
-        : dateTimeInZone(widget.initialCheckInTime!, widget.timezone));
-    _checkOut = TimeOfDay.fromDateTime(widget.initialCheckOutTime == null
-        ? DateTime(2000, 1, 1, 17)
-        : dateTimeInZone(widget.initialCheckOutTime!, widget.timezone));
+    _checkIn = TimeOfDay.fromDateTime(
+      widget.initialCheckInTime == null
+          ? DateTime(2000, 1, 1, 9)
+          : dateTimeInZone(widget.initialCheckInTime!, widget.timezone),
+    );
+    _checkOut = TimeOfDay.fromDateTime(
+      widget.initialCheckOutTime == null
+          ? DateTime(2000, 1, 1, 17)
+          : dateTimeInZone(widget.initialCheckOutTime!, widget.timezone),
+    );
   }
 
   @override
@@ -103,7 +110,9 @@ class _CorrectionFormScreenState extends State<CorrectionFormScreen> {
 
   String _recordedTime(DateTime? value) => value == null
       ? '—'
-      : _timeLabel(TimeOfDay.fromDateTime(dateTimeInZone(value, widget.timezone)));
+      : _timeLabel(
+          TimeOfDay.fromDateTime(dateTimeInZone(value, widget.timezone)),
+        );
 
   DateTime _combine(DateTime day, TimeOfDay time) => dateTimeFromZone(
     DateTime(day.year, day.month, day.day, time.hour, time.minute),
@@ -156,7 +165,7 @@ class _CorrectionFormScreenState extends State<CorrectionFormScreen> {
       initialTime: checkIn ? _checkIn : _checkOut,
       helpText: checkIn ? 'Jam check-in' : 'Jam check-out',
       builder: (context, child) => MediaQuery(
-      data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: false),
+        data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: false),
         child: child!,
       ),
     );
@@ -220,6 +229,12 @@ class _CorrectionFormScreenState extends State<CorrectionFormScreen> {
       Navigator.of(context).pop(true);
     } on ApiException catch (error) {
       if (!mounted) return;
+      if (error.code == 'SAVED_OFFLINE') {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(messageForApiError(error))));
+        Navigator.of(context).pop(true);
+        return;
+      }
       setState(() => _error = messageForApiError(error));
     } catch (_) {
       if (!mounted) return;
@@ -343,7 +358,8 @@ class _CorrectionFormScreenState extends State<CorrectionFormScreen> {
                   Expanded(
                     child: _timeTile(
                       key: 'correction-check-in',
-                      label: 'Jam Check-In (${indonesiaZoneLabel(widget.timezone)})',
+                      label:
+                          'Jam Check-In (${indonesiaZoneLabel(widget.timezone)})',
                       value: _timeLabel(_checkIn),
                       onTap: () => _pickTime(checkIn: true),
                     ),
@@ -352,7 +368,8 @@ class _CorrectionFormScreenState extends State<CorrectionFormScreen> {
                   Expanded(
                     child: _timeTile(
                       key: 'correction-check-out',
-                      label: 'Jam Check-Out (${indonesiaZoneLabel(widget.timezone)})',
+                      label:
+                          'Jam Check-Out (${indonesiaZoneLabel(widget.timezone)})',
                       value: _timeLabel(_checkOut),
                       onTap: () => _pickTime(checkIn: false),
                     ),

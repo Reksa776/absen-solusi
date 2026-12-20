@@ -122,11 +122,25 @@ function toSummary(row: WfhRow): WfhSummary {
 export async function submitWfh(input: {
   ctx: TenantContext;
   body: Record<string, unknown>;
+  idempotencyKey?: string | null;
   attachment?: WorkPlanAttachmentInput | undefined;
   ip?: string | null;
   userAgent?: string | null;
   now?: Date;
 }): Promise<WfhSummary> {
+  const requestId = input.idempotencyKey ?? randomUUID();
+  if (!isUuid(requestId)) {
+    throw new HttpError(400, "INVALID_IDEMPOTENCY_KEY", "Kunci pengajuan tidak valid");
+  }
+  const replay = await withTenant(input.ctx, (db) =>
+    db.wfhRequest.findFirst({ where: { id: requestId }, include: WFH_INCLUDE }),
+  );
+  if (replay) {
+    if (replay.memberId !== input.ctx.memberId) {
+      throw new HttpError(409, "IDEMPOTENCY_CONFLICT", "Kunci pengajuan sudah digunakan");
+    }
+    return toSummary(replay);
+  }
   const date = parseReportDay(
     typeof input.body.date === "string" ? input.body.date : "",
     "date",
@@ -162,7 +176,6 @@ export async function submitWfh(input: {
     input.body.workPlanItems ?? input.body.work_plan_items ?? input.body.items,
     { required: explicitMode !== undefined },
   );
-  const requestId = randomUUID();
   const stored = input.attachment
     ? await storeWorkPlanAttachment(requestId, input.attachment)
     : null;

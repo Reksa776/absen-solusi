@@ -11,6 +11,15 @@ abstract class OfflineQueueStorage {
   Future<void> write(String value);
 }
 
+class OfflineQueueDataException implements Exception {
+  const OfflineQueueDataException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 class SecureOfflineQueueStorage implements OfflineQueueStorage {
   SecureOfflineQueueStorage({FlutterSecureStorage? storage})
     : _storage = storage ?? const FlutterSecureStorage();
@@ -49,19 +58,31 @@ class OfflineAttendanceQueue {
     String? raw;
     try {
       raw = await _storage.read();
-    } catch (_) {
-      return const [];
+    } catch (error) {
+      throw OfflineQueueDataException(
+        'Antrean offline tidak dapat dibaca: $error',
+      );
     }
     if (raw == null || raw.isEmpty) return const [];
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is! List) return const [];
+      if (decoded is! List) {
+        throw const FormatException('format antrean bukan daftar');
+      }
+      if (decoded.any((row) => row is! Map)) {
+        throw const FormatException('format item antrean tidak valid');
+      }
       return decoded
-          .whereType<Map<String, dynamic>>()
-          .map(OfflineAttendanceEntry.fromJson)
+          .map(
+            (row) => OfflineAttendanceEntry.fromJson(
+              Map<String, dynamic>.from(row as Map),
+            ),
+          )
           .toList(growable: false);
-    } catch (_) {
-      return const [];
+    } catch (error) {
+      throw OfflineQueueDataException(
+        'Data antrean offline rusak dan dipertahankan agar tidak tertimpa: $error',
+      );
     }
   }
 
@@ -69,11 +90,13 @@ class OfflineAttendanceQueue {
   Future<List<OfflineAttendanceEntry>> all() => _readAll();
 
   /// Item yang masih menunggu sinkronisasi (bukan FAILED).
-  Future<List<OfflineAttendanceEntry>> pending() async =>
-      (await _readAll()).where((entry) => !entry.isFailed).toList(growable: false);
+  Future<List<OfflineAttendanceEntry>> pending() async => (await _readAll())
+      .where((entry) => !entry.isFailed)
+      .toList(growable: false);
 
-  Future<List<OfflineAttendanceEntry>> failed() async =>
-      (await _readAll()).where((entry) => entry.isFailed).toList(growable: false);
+  Future<List<OfflineAttendanceEntry>> failed() async => (await _readAll())
+      .where((entry) => entry.isFailed)
+      .toList(growable: false);
 
   Future<int> count() async => (await pending()).length;
 
@@ -91,16 +114,24 @@ class OfflineAttendanceQueue {
       capturedAt.toLocal().month,
       capturedAt.toLocal().day,
     );
-    final sameDay = all
-        .where((entry) => entry.localCapturedDay == day)
-        .toList(growable: false)
-      ..sort((left, right) => left.clientCapturedAt.compareTo(right.clientCapturedAt));
+    final sameDay =
+        all
+            .where((entry) => entry.localCapturedDay == day)
+            .toList(growable: false)
+          ..sort(
+            (left, right) =>
+                left.clientCapturedAt.compareTo(right.clientCapturedAt),
+          );
     if (sameDay.isEmpty) return false;
     return sameDay.last.type == type;
   }
 
   Future<void> add(OfflineAttendanceEntry entry) async {
-    final entries = [...await _readAll(), entry];
+    final entries =
+        (await _readAll())
+            .where((row) => row.idempotencyKey != entry.idempotencyKey)
+            .toList()
+          ..add(entry);
     await _save(entries);
   }
 
@@ -134,7 +165,8 @@ class OfflineAttendanceQueue {
     Future<void> Function(OfflineAttendanceEntry entry) send, {
     bool retryFailed = false,
     PermanentSyncErrorPredicate? isPermanentFailure,
-    void Function(OfflineAttendanceEntry entry, Object error)? onPermanentFailure,
+    void Function(OfflineAttendanceEntry entry, Object error)?
+    onPermanentFailure,
   }) async {
     final entries = await _readAll();
     var synced = 0;

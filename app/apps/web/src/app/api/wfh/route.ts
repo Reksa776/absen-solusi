@@ -48,6 +48,7 @@ export async function POST(request: Request): Promise<Response> {
     const wfh = await submitWfh({
       ctx,
       body: payload.body,
+      idempotencyKey: request.headers.get("idempotency-key"),
       attachment: payload.attachment,
       ip: getClientIp(request),
       userAgent: request.headers.get("user-agent"),

@@ -54,29 +54,43 @@ class OfflineClientVisitQueue {
     String? raw;
     try {
       raw = await _storage.read();
-    } catch (_) {
-      return const [];
+    } catch (error) {
+      throw OfflineQueueDataException(
+        'Antrean kunjungan offline tidak dapat dibaca: $error',
+      );
     }
     if (raw == null || raw.isEmpty) return const [];
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is! List) return const [];
+      if (decoded is! List) {
+        throw const FormatException('format antrean bukan daftar');
+      }
+      if (decoded.any((row) => row is! Map)) {
+        throw const FormatException('format item antrean tidak valid');
+      }
       return decoded
-          .whereType<Map<String, dynamic>>()
-          .map(OfflineClientVisitEntry.fromJson)
+          .map(
+            (row) => OfflineClientVisitEntry.fromJson(
+              Map<String, dynamic>.from(row as Map),
+            ),
+          )
           .toList(growable: false);
-    } catch (_) {
-      return const [];
+    } catch (error) {
+      throw OfflineQueueDataException(
+        'Data antrean kunjungan offline rusak dan dipertahankan agar tidak tertimpa: $error',
+      );
     }
   }
 
   Future<List<OfflineClientVisitEntry>> all() => _readAll();
 
-  Future<List<OfflineClientVisitEntry>> pending() async =>
-      (await _readAll()).where((entry) => !entry.isFailed).toList(growable: false);
+  Future<List<OfflineClientVisitEntry>> pending() async => (await _readAll())
+      .where((entry) => !entry.isFailed)
+      .toList(growable: false);
 
-  Future<List<OfflineClientVisitEntry>> failed() async =>
-      (await _readAll()).where((entry) => entry.isFailed).toList(growable: false);
+  Future<List<OfflineClientVisitEntry>> failed() async => (await _readAll())
+      .where((entry) => entry.isFailed)
+      .toList(growable: false);
 
   Future<int> count() async => (await pending()).length;
 
@@ -120,7 +134,8 @@ class OfflineClientVisitQueue {
     Future<void> Function(OfflineClientVisitEntry entry) send, {
     bool retryFailed = false,
     PermanentSyncErrorPredicate? isPermanentFailure,
-    void Function(OfflineClientVisitEntry entry, Object error)? onPermanentFailure,
+    void Function(OfflineClientVisitEntry entry, Object error)?
+    onPermanentFailure,
   }) async {
     final entries = await _readAll();
     var synced = 0;

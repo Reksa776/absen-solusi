@@ -15,3 +15,9 @@ Future<Directory> offlineClientVisitPhotoDirectory() async {
   final base = await getApplicationSupportDirectory();
   return Directory('${base.path}/client_visits_offline');
 }
+
+/// Direktori privat untuk lampiran pengajuan karyawan yang menunggu jaringan.
+Future<Directory> offlineSubmissionAttachmentDirectory() async {
+  final base = await getApplicationSupportDirectory();
+  return Directory('${base.path}/submissions_offline');
+}

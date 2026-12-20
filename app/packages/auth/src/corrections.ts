@@ -331,6 +331,7 @@ export type SubmitCorrectionInput = {
   requestType: string;
   requestedTimestamp: string | Date;
   reason: string;
+  idempotencyKey?: string | null;
   proof?: CorrectionProof | null;
   ip?: string | null;
   userAgent?: string | null;
@@ -344,6 +345,19 @@ export type SubmitCorrectionInput = {
 export async function submitCorrection(
   input: SubmitCorrectionInput,
 ): Promise<CorrectionSummary> {
+  const correctionId = input.idempotencyKey ?? randomUUID();
+  if (!isUuid(correctionId)) {
+    throw new HttpError(400, "INVALID_IDEMPOTENCY_KEY", "Kunci pengajuan tidak valid");
+  }
+  const replay = await withTenant(input.ctx, (db) =>
+    db.correctionRequest.findFirst({ where: { id: correctionId } }),
+  );
+  if (replay) {
+    if (replay.memberId !== input.ctx.memberId) {
+      throw new HttpError(409, "IDEMPOTENCY_CONFLICT", "Kunci pengajuan sudah digunakan");
+    }
+    return toSummary(replay);
+  }
   const now = input.now ?? new Date();
   const requestType = normalizeRequestType(input.requestType);
   const requestedTimestamp = parseRequestedTimestamp(input.requestedTimestamp);
@@ -357,7 +371,6 @@ export async function submitCorrection(
   }
 
   const stored = input.proof ? await storeProof(input.proof) : null;
-  const correctionId = randomUUID();
   let committed = false;
   try {
     const result = await withTenant(input.ctx, async (db) => {

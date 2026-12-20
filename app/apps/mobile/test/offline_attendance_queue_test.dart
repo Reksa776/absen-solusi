@@ -168,10 +168,14 @@ void main() {
     expect(keys.toSet().length, 100);
   });
 
-  test('storage rusak tidak membuat aplikasi crash', () async {
+  test('storage rusak ditandai dan tidak ditimpa antrean kosong', () async {
     final storage = MemoryOfflineQueueStorage();
     await storage.write('{bukan json');
     final queue = OfflineAttendanceQueue(storage: storage);
-    expect(await queue.pending(), isEmpty);
+    await expectLater(
+      queue.pending(),
+      throwsA(isA<OfflineQueueDataException>()),
+    );
+    expect(await storage.read(), '{bukan json');
   });
 }

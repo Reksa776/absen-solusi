@@ -15,6 +15,7 @@ export async function POST(request: Request): Promise<Response> {
       requestType: payload.requestType,
       requestedTimestamp: payload.requestedTimestamp,
       reason: payload.reason,
+      idempotencyKey: request.headers.get("idempotency-key"),
       proof: payload.proof,
       ip: getClientIp(request),
       userAgent: request.headers.get("user-agent"),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -18,6 +19,7 @@ import '../models/member_device.dart';
 import '../models/office_location.dart';
 import '../models/offline_attendance.dart';
 import '../models/offline_client_visit.dart';
+import '../models/offline_submission.dart';
 import '../models/overtime_schedule.dart';
 import '../models/organization.dart';
 import '../models/profile_photo.dart';
@@ -28,6 +30,8 @@ import '../models/work_permit.dart';
 import '../models/work_plan.dart';
 import '../services/device_identity_service.dart';
 import '../services/offline_attendance_queue.dart';
+import '../services/offline_api_cache.dart';
+import '../services/offline_submission_queue.dart';
 import '../services/token_store.dart';
 
 class ApiException implements Exception {
@@ -49,9 +53,13 @@ class ApiClient {
     DeviceIdentityService? deviceIdentityService,
     ConnectionManager? connection,
     ApiEndpointConfig? endpointConfig,
+    OfflineSubmissionQueue? submissionQueue,
+    OfflineApiCache? offlineCache,
   }) : _tokenStore = tokenStore ?? SecureTokenStore(),
        _deviceIdentityService =
-           deviceIdentityService ?? DeviceIdentityService() {
+           deviceIdentityService ?? DeviceIdentityService(),
+       submissionQueue = submissionQueue ?? OfflineSubmissionQueue(),
+       _offlineCache = offlineCache ?? OfflineApiCache() {
     final inner = client ?? http.Client();
     if (connection != null) {
       _connection = connection;
@@ -87,6 +95,8 @@ class ApiClient {
   late final http.Client _client;
   late final TokenStore _tokenStore;
   late final DeviceIdentityService _deviceIdentityService;
+  final OfflineSubmissionQueue submissionQueue;
+  final OfflineApiCache _offlineCache;
   late final ConnectionManager? _connection;
   late final String? _fixedBaseUrl;
 
@@ -103,7 +113,14 @@ class ApiClient {
 
   Future<String?> readToken() => _tokenStore.read();
 
-  Future<void> clearToken() => _tokenStore.clear();
+  Future<void> clearToken() async {
+    await _tokenStore.clear();
+    try {
+      await _offlineCache.clear();
+    } catch (_) {
+      // Best effort: a storage plugin failure must not block local logout.
+    }
+  }
 
   Future<AuthResult> login(String email, String password) async {
     final identity = await _deviceIdentityService.resolve();
@@ -130,7 +147,7 @@ class ApiClient {
   }
 
   Future<SessionProfile> me() async {
-    final response = await _client.get(
+    final response = await _get(
       Uri.parse('$baseUrl/api/auth/me'),
       headers: await _authHeaders(),
     );
@@ -143,7 +160,13 @@ class ApiClient {
       headers: await _authHeaders(json: true),
       body: jsonEncode({'workspaceId': workspaceId}),
     );
-    return SwitchWorkspaceResult.fromJson(_decodeObject(response));
+    final result = SwitchWorkspaceResult.fromJson(_decodeObject(response));
+    try {
+      await _offlineCache.clear();
+    } catch (_) {
+      // The workspace switch succeeds independently of cache cleanup.
+    }
+    return result;
   }
 
   /// [accessToken] dipakai saat logout: penyimpanan lokal sudah dihapus lebih
@@ -159,13 +182,62 @@ class ApiClient {
     await _tokenStore.clear();
   }
 
+  Future<http.Response> _get(Uri uri, {Map<String, String>? headers}) async {
+    final requestHeaders = headers ?? await _authHeaders();
+    // Keep session verification authoritative; AuthService already restores a
+    // locally validated session when this endpoint cannot be reached.
+    if (uri.path.endsWith('/api/auth/me')) {
+      return _client.get(uri, headers: requestHeaders);
+    }
+    final authorization = requestHeaders['authorization'] ?? '';
+    final token = authorization.startsWith('Bearer ')
+        ? authorization.substring(7)
+        : '';
+    try {
+      final response = await _client.get(uri, headers: requestHeaders);
+      if (response.statusCode >= 200 &&
+          response.statusCode < 300 &&
+          token.isNotEmpty) {
+        try {
+          await _offlineCache.write(uri, token, response);
+        } catch (_) {
+          // Cache failure must not turn a successful live response into error.
+        }
+      }
+      if (response.statusCode >= 500 && token.isNotEmpty) {
+        return await _readCached(uri, token) ?? response;
+      }
+      return response;
+    } catch (error) {
+      final networkFailure =
+          error is SocketException ||
+          error is ConnectionUnavailableException ||
+          error is TlsException ||
+          error is TimeoutException ||
+          error is HttpException ||
+          error is http.ClientException;
+      if (!networkFailure || token.isEmpty) rethrow;
+      final cached = await _readCached(uri, token);
+      if (cached != null) return cached;
+      rethrow;
+    }
+  }
+
+  Future<http.Response?> _readCached(Uri uri, String token) async {
+    try {
+      return await _offlineCache.read(uri, token);
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<OfficeLocation?> activeOffice() async {
     final offices = await activeOffices();
     return offices.isEmpty ? null : offices.first;
   }
 
   Future<List<OfficeLocation>> activeOffices() async {
-    final response = await _client.get(
+    final response = await _get(
       Uri.parse('$baseUrl/api/attendance/office'),
       headers: await _authHeaders(),
     );
@@ -345,7 +417,7 @@ class ApiClient {
     };
     final uri = Uri.parse('$baseUrl/api/attendance/me')
         .replace(queryParameters: query.isEmpty ? null : query);
-    final response = await _client.get(uri, headers: await _authHeaders());
+    final response = await _get(uri, headers: await _authHeaders());
     final json = _decodeObject(response);
     return (json['attendance'] as List<dynamic>? ?? const [])
         .whereType<Map<String, dynamic>>()
@@ -361,44 +433,60 @@ class ApiClient {
     Uint8List? proofBytes,
     String proofFilename = 'bukti.jpg',
     String proofContentType = 'image/jpeg',
+    String? idempotencyKey,
   }) async {
+    final key = idempotencyKey ?? createIdempotencyKey();
     final fields = <String, String>{
       'requestType': requestType,
       'requestedTimestamp': requestedTimestamp.toUtc().toIso8601String(),
       'reason': reason,
     };
     if (attendanceLogId != null) fields['attendanceLogId'] = attendanceLogId;
-    if (proofBytes == null) {
-      final response = await _client.post(
-        Uri.parse('$baseUrl/api/corrections'),
-        headers: await _authHeaders(json: true),
-        body: jsonEncode(fields),
-      );
-      return CorrectionRequest.fromJson(_decodeObject(response));
-    }
-    final request = http.MultipartRequest(
-      'POST',
-      Uri.parse('$baseUrl/api/corrections'),
+    return _sendOrQueue<CorrectionRequest>(
+      kind: 'correction',
+      idempotencyKey: key,
+      payload: fields,
+      attachmentBytes: proofBytes,
+      attachmentFilename: proofFilename,
+      attachmentContentType: proofContentType,
+      send: () async {
+        if (proofBytes == null) {
+          final response = await _client.post(
+            Uri.parse('$baseUrl/api/corrections'),
+            headers: {
+              ...await _authHeaders(json: true),
+              'idempotency-key': key,
+            },
+            body: jsonEncode(fields),
+          );
+          return CorrectionRequest.fromJson(_decodeObject(response));
+        }
+        final request = http.MultipartRequest(
+          'POST',
+          Uri.parse('$baseUrl/api/corrections'),
+        );
+        request.headers.addAll(await _authHeaders());
+        request.headers['idempotency-key'] = key;
+        request.fields.addAll(fields);
+        request.files.add(
+          http.MultipartFile.fromBytes(
+            'proof',
+            proofBytes,
+            filename: proofFilename,
+            contentType: MediaType.parse(proofContentType),
+          ),
+        );
+        final streamed = await _client.send(request);
+        final response = await http.Response.fromStream(streamed);
+        return CorrectionRequest.fromJson(_decodeObject(response));
+      },
     );
-    request.headers.addAll(await _authHeaders());
-    request.fields.addAll(fields);
-    request.files.add(
-      http.MultipartFile.fromBytes(
-        'proof',
-        proofBytes,
-        filename: proofFilename,
-        contentType: MediaType.parse(proofContentType),
-      ),
-    );
-    final streamed = await _client.send(request);
-    final response = await http.Response.fromStream(streamed);
-    return CorrectionRequest.fromJson(_decodeObject(response));
   }
 
   Future<List<CorrectionRequest>> myCorrections({String? status}) async {
     final uri = Uri.parse('$baseUrl/api/corrections/me')
         .replace(queryParameters: status == null ? null : {'status': status});
-    final response = await _client.get(uri, headers: await _authHeaders());
+    final response = await _get(uri, headers: await _authHeaders());
     final json = _decodeObject(response);
     return (json['corrections'] as List<dynamic>? ?? const [])
         .whereType<Map<String, dynamic>>()
@@ -447,24 +535,34 @@ class ApiClient {
     required String startTime,
     required String endTime,
     required String reason,
+    String? idempotencyKey,
   }) async {
-    final response = await _client.post(
-      Uri.parse('$baseUrl/api/overtime'),
-      headers: await _authHeaders(json: true),
-      body: jsonEncode({
-        'date': _dateOnly(date),
-        'startTime': startTime,
-        'endTime': endTime,
-        'reason': reason,
-      }),
+    final key = idempotencyKey ?? createIdempotencyKey();
+    final fields = {
+      'date': _dateOnly(date),
+      'startTime': startTime,
+      'endTime': endTime,
+      'reason': reason,
+    };
+    return _sendOrQueue<OvertimeRequest>(
+      kind: 'overtime',
+      idempotencyKey: key,
+      payload: fields,
+      send: () async {
+        final response = await _client.post(
+          Uri.parse('$baseUrl/api/overtime'),
+          headers: {...await _authHeaders(json: true), 'idempotency-key': key},
+          body: jsonEncode(fields),
+        );
+        return OvertimeRequest.fromJson(_decodeObject(response));
+      },
     );
-    return OvertimeRequest.fromJson(_decodeObject(response));
   }
 
   Future<List<OvertimeRequest>> myOvertime({String? status}) async {
     final uri = Uri.parse('$baseUrl/api/overtime/me')
         .replace(queryParameters: status == null ? null : {'status': status});
-    final response = await _client.get(uri, headers: await _authHeaders());
+    final response = await _get(uri, headers: await _authHeaders());
     final json = _decodeObject(response);
     return (json['overtime'] as List<dynamic>? ?? const [])
         .whereType<Map<String, dynamic>>()
@@ -473,7 +571,7 @@ class ApiClient {
   }
 
   Future<List<OvertimeSchedule>> myOvertimeSchedules() async {
-    final response = await _client.get(
+    final response = await _get(
       Uri.parse('$baseUrl/api/mobile/overtime/schedules'),
       headers: await _authHeaders(),
     );
@@ -492,56 +590,68 @@ class ApiClient {
     List<String> workPlanItems = const [],
     Uint8List? planBytes,
     String planFilename = 'rencana.jpg',
+    String? idempotencyKey,
   }) async {
+    final key = idempotencyKey ?? createIdempotencyKey();
     final fields = <String, String>{
       'date': _dateOnly(date),
       'reason': reason,
       'workMode': workMode,
       if (locationNote != null && locationNote.trim().isNotEmpty)
         'locationNote': locationNote.trim(),
-      if (workPlanItems.isNotEmpty)
-        'workPlanItems': jsonEncode(workPlanItems),
+      if (workPlanItems.isNotEmpty) 'workPlanItems': jsonEncode(workPlanItems),
     };
-    if (planBytes == null) {
-      final response = await _client.post(
-        Uri.parse('$baseUrl/api/wfh'),
-        headers: await _authHeaders(json: true),
-        body: jsonEncode(fields),
-      );
-      return WfhRequest.fromJson(_decodeObject(response));
-    }
-    final lowerName = planFilename.toLowerCase();
-    final contentType = lowerName.endsWith('.png')
-        ? MediaType('image', 'png')
-        : lowerName.endsWith('.webp')
-        ? MediaType('image', 'webp')
-        : MediaType('image', 'jpeg');
-    final request = http.MultipartRequest(
-      'POST',
-      Uri.parse('$baseUrl/api/wfh'),
+    return _sendOrQueue<WfhRequest>(
+      kind: 'wfh',
+      idempotencyKey: key,
+      payload: fields,
+      attachmentBytes: planBytes,
+      attachmentFilename: planFilename,
+      attachmentContentType: _imageContentType(planFilename),
+      send: () async {
+        if (planBytes == null) {
+          final response = await _client.post(
+            Uri.parse('$baseUrl/api/wfh'),
+            headers: {
+              ...await _authHeaders(json: true),
+              'idempotency-key': key,
+            },
+            body: jsonEncode(fields),
+          );
+          return WfhRequest.fromJson(_decodeObject(response));
+        }
+        final request = http.MultipartRequest(
+          'POST',
+          Uri.parse('$baseUrl/api/wfh'),
+        );
+        request.headers.addAll(await _authHeaders());
+        request.headers['idempotency-key'] = key;
+        request.fields.addAll(fields);
+        request.files.add(
+          http.MultipartFile.fromBytes(
+            'plan',
+            planBytes,
+            filename: planFilename,
+            contentType: _imageContentType(planFilename),
+          ),
+        );
+        final streamed = await _client.send(request);
+        final response = await http.Response.fromStream(streamed);
+        return WfhRequest.fromJson(_decodeObject(response));
+      },
     );
-    request.headers.addAll(await _authHeaders());
-    request.fields.addAll(fields);
-    request.files.add(
-      http.MultipartFile.fromBytes(
-        'plan',
-        planBytes,
-        filename: planFilename,
-        contentType: contentType,
-      ),
-    );
-    final streamed = await _client.send(request);
-    final response = await http.Response.fromStream(streamed);
-    return WfhRequest.fromJson(_decodeObject(response));
   }
 
   /// Rencana kerja hari ini untuk sesi WFH/WFC.
   Future<WorkPlan?> todayWorkPlan({DateTime? date}) async {
-    final uri = Uri.parse('$baseUrl/api/mobile/work-plans/today')
-        .replace(queryParameters: date == null ? null : {'date': _dateOnly(date)});
-    final response = await _client.get(uri, headers: await _authHeaders());
+    final uri = Uri.parse(
+      '$baseUrl/api/mobile/work-plans/today',
+    ).replace(queryParameters: date == null ? null : {'date': _dateOnly(date)});
+    final response = await _get(uri, headers: await _authHeaders());
     final workPlan = _decodeObject(response)['workPlan'];
-    return workPlan is Map<String, dynamic> ? WorkPlan.fromJson(workPlan) : null;
+    return workPlan is Map<String, dynamic>
+        ? WorkPlan.fromJson(workPlan)
+        : null;
   }
 
   Future<WorkPlan> saveWorkPlan({
@@ -552,7 +662,9 @@ class ApiClient {
     Uint8List? planBytes,
     String planFilename = 'rencana.jpg',
     DateTime? date,
+    String? idempotencyKey,
   }) async {
+    final key = idempotencyKey ?? createIdempotencyKey();
     final fields = <String, String>{
       'workMode': workMode,
       if (date != null) 'date': _dateOnly(date),
@@ -562,64 +674,77 @@ class ApiClient {
         'summaryNote': summaryNote.trim(),
       'items': jsonEncode(items),
     };
-    http.Response response;
-    if (planBytes == null) {
-      response = await _client.post(
-        Uri.parse('$baseUrl/api/mobile/work-plans'),
-        headers: await _authHeaders(json: true),
-        body: jsonEncode(fields),
-      );
-    } else {
-      final lowerName = planFilename.toLowerCase();
-      final contentType = lowerName.endsWith('.png')
-          ? MediaType('image', 'png')
-          : lowerName.endsWith('.webp')
-          ? MediaType('image', 'webp')
-          : MediaType('image', 'jpeg');
-      final request = http.MultipartRequest(
-        'POST',
-        Uri.parse('$baseUrl/api/mobile/work-plans'),
-      );
-      request.headers.addAll(await _authHeaders());
-      request.fields.addAll(fields);
-      request.files.add(
-        http.MultipartFile.fromBytes(
-          'plan',
-          planBytes,
-          filename: planFilename,
-          contentType: contentType,
-        ),
-      );
-      final streamed = await _client.send(request);
-      response = await http.Response.fromStream(streamed);
-    }
-    final workPlan = _decodeObject(response)['workPlan'];
-    if (workPlan is! Map<String, dynamic>) {
-      throw const ApiException(
-        500,
-        'INVALID_RESPONSE',
-        'Rencana kerja tidak diterima',
-      );
-    }
-    return WorkPlan.fromJson(workPlan);
+    return _sendOrQueue<WorkPlan>(
+      kind: 'work_plan',
+      idempotencyKey: key,
+      payload: fields,
+      attachmentBytes: planBytes,
+      attachmentFilename: planFilename,
+      attachmentContentType: _imageContentType(planFilename),
+      send: () async {
+        http.Response response;
+        if (planBytes == null) {
+          response = await _client.post(
+            Uri.parse('$baseUrl/api/mobile/work-plans'),
+            headers: await _authHeaders(json: true),
+            body: jsonEncode(fields),
+          );
+        } else {
+          final request = http.MultipartRequest(
+            'POST',
+            Uri.parse('$baseUrl/api/mobile/work-plans'),
+          );
+          request.headers.addAll(await _authHeaders());
+          request.fields.addAll(fields);
+          request.files.add(
+            http.MultipartFile.fromBytes(
+              'plan',
+              planBytes,
+              filename: planFilename,
+              contentType: _imageContentType(planFilename),
+            ),
+          );
+          final streamed = await _client.send(request);
+          response = await http.Response.fromStream(streamed);
+        }
+        final workPlan = _decodeObject(response)['workPlan'];
+        if (workPlan is! Map<String, dynamic>) {
+          throw const ApiException(
+            500,
+            'INVALID_RESPONSE',
+            'Rencana kerja tidak diterima',
+          );
+        }
+        return WorkPlan.fromJson(workPlan);
+      },
+    );
   }
 
   Future<WorkPlan> updateWorkPlanItem({
     required String itemId,
     bool? isCompleted,
     String? title,
+    String? idempotencyKey,
   }) async {
     final payload = <String, Object>{
       'isCompleted': ?isCompleted,
       'title': ?title,
     };
-    final response = await _client.patch(
-      Uri.parse('$baseUrl/api/mobile/work-plans/items/$itemId'),
-      headers: await _authHeaders(json: true),
-      body: jsonEncode(payload),
-    );
-    return WorkPlan.fromJson(
-      _decodeObject(response)['workPlan'] as Map<String, dynamic>,
+    final key = idempotencyKey ?? createIdempotencyKey();
+    return _sendOrQueue<WorkPlan>(
+      kind: 'work_plan_item',
+      idempotencyKey: key,
+      payload: {'itemId': itemId, ...payload},
+      send: () async {
+        final response = await _client.patch(
+          Uri.parse('$baseUrl/api/mobile/work-plans/items/$itemId'),
+          headers: await _authHeaders(json: true),
+          body: jsonEncode(payload),
+        );
+        return WorkPlan.fromJson(
+          _decodeObject(response)['workPlan'] as Map<String, dynamic>,
+        );
+      },
     );
   }
 
@@ -687,7 +812,7 @@ class ApiClient {
   Future<List<WfhRequest>> myWfh({String? status}) async {
     final uri = Uri.parse('$baseUrl/api/wfh/me')
         .replace(queryParameters: status == null ? null : {'status': status});
-    final response = await _client.get(uri, headers: await _authHeaders());
+    final response = await _get(uri, headers: await _authHeaders());
     final json = _decodeObject(response);
     return (json['wfh'] as List<dynamic>? ?? const [])
         .whereType<Map<String, dynamic>>()
@@ -703,44 +828,60 @@ class ApiClient {
     Uint8List? proofBytes,
     String proofFilename = 'bukti-izin.jpg',
     String proofContentType = 'image/jpeg',
+    String? idempotencyKey,
   }) async {
+    final key = idempotencyKey ?? createIdempotencyKey();
     final fields = <String, String>{
       'permitType': permitType,
       'startDate': _dateOnly(startDate),
       'endDate': _dateOnly(endDate),
       'reason': reason,
     };
-    if (proofBytes == null) {
-      final response = await _client.post(
-        Uri.parse('$baseUrl/api/permits'),
-        headers: await _authHeaders(json: true),
-        body: jsonEncode(fields),
-      );
-      return WorkPermitRequest.fromJson(_decodeObject(response));
-    }
-    final request = http.MultipartRequest(
-      'POST',
-      Uri.parse('$baseUrl/api/permits'),
+    return _sendOrQueue<WorkPermitRequest>(
+      kind: 'permit',
+      idempotencyKey: key,
+      payload: fields,
+      attachmentBytes: proofBytes,
+      attachmentFilename: proofFilename,
+      attachmentContentType: proofContentType,
+      send: () async {
+        if (proofBytes == null) {
+          final response = await _client.post(
+            Uri.parse('$baseUrl/api/permits'),
+            headers: {
+              ...await _authHeaders(json: true),
+              'idempotency-key': key,
+            },
+            body: jsonEncode(fields),
+          );
+          return WorkPermitRequest.fromJson(_decodeObject(response));
+        }
+        final request = http.MultipartRequest(
+          'POST',
+          Uri.parse('$baseUrl/api/permits'),
+        );
+        request.headers.addAll(await _authHeaders());
+        request.headers['idempotency-key'] = key;
+        request.fields.addAll(fields);
+        request.files.add(
+          http.MultipartFile.fromBytes(
+            'proof',
+            proofBytes,
+            filename: proofFilename,
+            contentType: MediaType.parse(proofContentType),
+          ),
+        );
+        final streamed = await _client.send(request);
+        final response = await http.Response.fromStream(streamed);
+        return WorkPermitRequest.fromJson(_decodeObject(response));
+      },
     );
-    request.headers.addAll(await _authHeaders());
-    request.fields.addAll(fields);
-    request.files.add(
-      http.MultipartFile.fromBytes(
-        'proof',
-        proofBytes,
-        filename: proofFilename,
-        contentType: MediaType.parse(proofContentType),
-      ),
-    );
-    final streamed = await _client.send(request);
-    final response = await http.Response.fromStream(streamed);
-    return WorkPermitRequest.fromJson(_decodeObject(response));
   }
 
   Future<List<WorkPermitRequest>> myWorkPermits({String? status}) async {
     final uri = Uri.parse('$baseUrl/api/permits/me')
         .replace(queryParameters: status == null ? null : {'status': status});
-    final response = await _client.get(uri, headers: await _authHeaders());
+    final response = await _get(uri, headers: await _authHeaders());
     final json = _decodeObject(response);
     return (json['permits'] as List<dynamic>? ?? const [])
         .whereType<Map<String, dynamic>>()
@@ -753,24 +894,174 @@ class ApiClient {
     required DateTime startDate,
     required DateTime endDate,
     required String reason,
+    String? idempotencyKey,
   }) async {
-    final response = await _client.post(
-      Uri.parse('$baseUrl/api/leave'),
-      headers: await _authHeaders(json: true),
-      body: jsonEncode({
-        'leaveType': leaveType,
-        'startDate': _dateOnly(startDate),
-        'endDate': _dateOnly(endDate),
-        'reason': reason,
-      }),
+    final key = idempotencyKey ?? createIdempotencyKey();
+    final fields = {
+      'leaveType': leaveType,
+      'startDate': _dateOnly(startDate),
+      'endDate': _dateOnly(endDate),
+      'reason': reason,
+    };
+    return _sendOrQueue<LeaveRequest>(
+      kind: 'leave',
+      idempotencyKey: key,
+      payload: fields,
+      send: () async {
+        final response = await _client.post(
+          Uri.parse('$baseUrl/api/leave'),
+          headers: {...await _authHeaders(json: true), 'idempotency-key': key},
+          body: jsonEncode(fields),
+        );
+        return LeaveRequest.fromJson(_decodeObject(response));
+      },
     );
-    return LeaveRequest.fromJson(_decodeObject(response));
+  }
+
+  /// Kirim ulang pengajuan yang tersimpan lokal dengan request ID yang sama.
+  /// Server memakai ID tersebut untuk mengembalikan hasil yang sama bila
+  /// percobaan sebelumnya sebenarnya sudah commit.
+  Future<void> syncOfflineSubmission(OfflineSubmissionEntry entry) async {
+    final payload = entry.payload;
+    final bytes = entry.attachmentPath == null
+        ? null
+        : await File(entry.attachmentPath!).readAsBytes();
+    switch (entry.kind) {
+      case 'correction':
+        await submitCorrection(
+          requestType: payload['requestType'] as String,
+          requestedTimestamp: DateTime.parse(
+            payload['requestedTimestamp'] as String,
+          ),
+          reason: payload['reason'] as String,
+          attendanceLogId: payload['attendanceLogId'] as String?,
+          proofBytes: bytes,
+          proofFilename: entry.attachmentFilename ?? 'bukti.jpg',
+          proofContentType: entry.attachmentContentType ?? 'image/jpeg',
+          idempotencyKey: entry.idempotencyKey,
+        );
+        return;
+      case 'overtime':
+        await submitOvertime(
+          date: DateTime.parse(payload['date'] as String),
+          startTime: payload['startTime'] as String,
+          endTime: payload['endTime'] as String,
+          reason: payload['reason'] as String,
+          idempotencyKey: entry.idempotencyKey,
+        );
+        return;
+      case 'wfh':
+        final rawItems = payload['workPlanItems'];
+        await submitWfh(
+          date: DateTime.parse(payload['date'] as String),
+          reason: payload['reason'] as String,
+          workMode: payload['workMode'] as String? ?? 'WFH',
+          locationNote: payload['locationNote'] as String?,
+          workPlanItems: rawItems is String
+              ? (jsonDecode(rawItems) as List<dynamic>)
+                    .whereType<String>()
+                    .toList()
+              : const [],
+          planBytes: bytes,
+          planFilename: entry.attachmentFilename ?? 'rencana.jpg',
+          idempotencyKey: entry.idempotencyKey,
+          idempotencyKey: entry.idempotencyKey,
+        );
+        return;
+      case 'permit':
+        await submitWorkPermit(
+          permitType: payload['permitType'] as String,
+          startDate: DateTime.parse(payload['startDate'] as String),
+          endDate: DateTime.parse(payload['endDate'] as String),
+          reason: payload['reason'] as String,
+          proofBytes: bytes,
+          proofFilename: entry.attachmentFilename ?? 'bukti-izin.jpg',
+          proofContentType: entry.attachmentContentType ?? 'image/jpeg',
+          idempotencyKey: entry.idempotencyKey,
+        );
+        return;
+      case 'leave':
+        await submitLeave(
+          leaveType: payload['leaveType'] as String,
+          startDate: DateTime.parse(payload['startDate'] as String),
+          endDate: DateTime.parse(payload['endDate'] as String),
+          reason: payload['reason'] as String,
+          idempotencyKey: entry.idempotencyKey,
+        );
+        return;
+      case 'work_plan':
+        final rawItems = payload['items'];
+        await saveWorkPlan(
+          workMode: payload['workMode'] as String,
+          locationNote: payload['locationNote'] as String?,
+          summaryNote: payload['summaryNote'] as String?,
+          items: rawItems is String
+              ? (jsonDecode(rawItems) as List<dynamic>)
+                    .whereType<String>()
+                    .toList()
+              : const [],
+          date: payload['date'] is String
+              ? DateTime.parse(payload['date'] as String)
+              : null,
+          planBytes: bytes,
+          planFilename: entry.attachmentFilename ?? 'rencana.jpg',
+          idempotencyKey: entry.idempotencyKey,
+        );
+        return;
+      case 'work_plan_item':
+        await updateWorkPlanItem(
+          itemId: payload['itemId'] as String,
+          isCompleted: payload['isCompleted'] as bool?,
+          title: payload['title'] as String?,
+          idempotencyKey: entry.idempotencyKey,
+        );
+        return;
+      case 'projection_create':
+        await createWorkProjection(
+          title: payload['title'] as String,
+          periodType: payload['periodType'] as String,
+          startDate: DateTime.parse(payload['startDate'] as String),
+          endDate: DateTime.parse(payload['endDate'] as String),
+          description: payload['description'] as String?,
+          idempotencyKey: entry.idempotencyKey,
+        );
+        return;
+      case 'projection_update':
+        await updateWorkProjection(
+          projectionId: payload['projectionId'] as String,
+          progress: payload['progress'] as int,
+          status: payload['status'] as String?,
+          blockerNote: payload['blockerNote'] as String?,
+        );
+        return;
+      case 'notification_read':
+        await markNotificationRead(
+          payload['id'] as String,
+          idempotencyKey: entry.idempotencyKey,
+        );
+        return;
+      case 'notifications_read_all':
+        await markAllNotificationsRead(idempotencyKey: entry.idempotencyKey);
+        return;
+      case 'warning_acknowledge':
+        await acknowledgeWarningLetter(
+          payload['id'] as String,
+          idempotencyKey: entry.idempotencyKey,
+        );
+        return;
+      default:
+        throw const ApiException(
+          400,
+          'OFFLINE_ACTION_UNSUPPORTED',
+          'Jenis pengajuan offline tidak didukung.',
+        );
+    }
   }
 
   Future<List<LeaveRequest>> myLeave({String? status}) async {
     final uri = Uri.parse('$baseUrl/api/leave/me')
         .replace(queryParameters: status == null ? null : {'status': status});
-    final response = await _client.get(uri, headers: await _authHeaders());
+    final response = await _get(uri, headers: await _authHeaders());
     final json = _decodeObject(response);
     return (json['leave'] as List<dynamic>? ?? const [])
         .whereType<Map<String, dynamic>>()
@@ -781,12 +1072,12 @@ class ApiClient {
   Future<LeaveBalance> myLeaveBalance({int? year}) async {
     final uri = Uri.parse('$baseUrl/api/leave/balance')
         .replace(queryParameters: year == null ? null : {'year': '$year'});
-    final response = await _client.get(uri, headers: await _authHeaders());
+    final response = await _get(uri, headers: await _authHeaders());
     return LeaveBalance.fromJson(_decodeObject(response));
   }
 
   Future<List<WarningLetter>> myWarningLetters() async {
-    final response = await _client.get(
+    final response = await _get(
       Uri.parse('$baseUrl/api/warning-letters/me'),
       headers: await _authHeaders(),
     );
@@ -797,16 +1088,27 @@ class ApiClient {
         .toList(growable: false);
   }
 
-  Future<WarningLetter> acknowledgeWarningLetter(String id) async {
-    final response = await _client.patch(
-      Uri.parse('$baseUrl/api/warning-letters/$id/acknowledge'),
-      headers: await _authHeaders(json: true),
+  Future<WarningLetter> acknowledgeWarningLetter(
+    String id, {
+    String? idempotencyKey,
+  }) async {
+    final key = idempotencyKey ?? createIdempotencyKey();
+    return _sendOrQueue<WarningLetter>(
+      kind: 'warning_acknowledge',
+      idempotencyKey: key,
+      payload: {'id': id},
+      send: () async {
+        final response = await _client.patch(
+          Uri.parse('$baseUrl/api/warning-letters/$id/acknowledge'),
+          headers: await _authHeaders(json: true),
+        );
+        return WarningLetter.fromJson(_decodeObject(response));
+      },
     );
-    return WarningLetter.fromJson(_decodeObject(response));
   }
 
   Future<List<BroadcastMessage>> myBroadcasts() async {
-    final response = await _client.get(
+    final response = await _get(
       Uri.parse('$baseUrl/api/broadcasts/me'),
       headers: await _authHeaders(),
     );
@@ -818,7 +1120,7 @@ class ApiClient {
   }
 
   Future<MemberDevice?> myDevice() async {
-    final response = await _client.get(
+    final response = await _get(
       Uri.parse('$baseUrl/api/mobile/device'),
       headers: await _authHeaders(),
     );
@@ -829,7 +1131,7 @@ class ApiClient {
   }
 
   Future<ProfilePhotoStatus> myProfilePhoto() async {
-    final response = await _client.get(
+    final response = await _get(
       Uri.parse('$baseUrl/api/mobile/profile/photo'),
       headers: await _authHeaders(),
     );
@@ -837,7 +1139,7 @@ class ApiClient {
   }
 
   Future<Uint8List?> profilePhotoBytes(String path) async {
-    final response = await _client.get(
+    final response = await _get(
       Uri.parse(photoUrl(path)),
       headers: await _authHeaders(),
     );
@@ -849,7 +1151,7 @@ class ApiClient {
   }
 
   Future<Uint8List?> companyLogoBytes() async {
-    final response = await _client.get(
+    final response = await _get(
       Uri.parse('$baseUrl/api/mobile/company/logo'),
       headers: await _authHeaders(),
     );
@@ -884,7 +1186,7 @@ class ApiClient {
   }
 
   Future<OrganizationProfile> organizationProfile() async {
-    final response = await _client.get(
+    final response = await _get(
       Uri.parse('$baseUrl/api/mobile/profile'),
       headers: await _authHeaders(),
     );
@@ -892,7 +1194,7 @@ class ApiClient {
   }
 
   Future<WorkSchedule> workSchedule() async {
-    final response = await _client.get(
+    final response = await _get(
       Uri.parse('$baseUrl/api/mobile/schedule'),
       headers: await _authHeaders(),
     );
@@ -906,31 +1208,50 @@ class ApiClient {
     final uri = Uri.parse('$baseUrl/api/notifications/me').replace(
       queryParameters: {'limit': '$limit', if (unreadOnly) 'unread': 'true'},
     );
-    final response = await _client.get(uri, headers: await _authHeaders());
+    final response = await _get(uri, headers: await _authHeaders());
     return InboxPage.fromJson(_decodeObject(response));
   }
 
-  Future<InAppNotification> markNotificationRead(String id) async {
-    final response = await _client.patch(
-      Uri.parse('$baseUrl/api/notifications/$id/read'),
-      headers: await _authHeaders(json: true),
+  Future<InAppNotification> markNotificationRead(
+    String id, {
+    String? idempotencyKey,
+  }) async {
+    final key = idempotencyKey ?? createIdempotencyKey();
+    return _sendOrQueue<InAppNotification>(
+      kind: 'notification_read',
+      idempotencyKey: key,
+      payload: {'id': id},
+      send: () async {
+        final response = await _client.patch(
+          Uri.parse('$baseUrl/api/notifications/$id/read'),
+          headers: await _authHeaders(json: true),
+        );
+        return InAppNotification.fromJson(_decodeObject(response));
+      },
     );
-    return InAppNotification.fromJson(_decodeObject(response));
   }
 
-  Future<void> markAllNotificationsRead() async {
-    final response = await _client.post(
-      Uri.parse('$baseUrl/api/notifications/read-all'),
-      headers: await _authHeaders(json: true),
+  Future<void> markAllNotificationsRead({String? idempotencyKey}) async {
+    final key = idempotencyKey ?? createIdempotencyKey();
+    await _sendOrQueue<void>(
+      kind: 'notifications_read_all',
+      idempotencyKey: key,
+      payload: const {},
+      send: () async {
+        final response = await _client.post(
+          Uri.parse('$baseUrl/api/notifications/read-all'),
+          headers: await _authHeaders(json: true),
+        );
+        _decodeObject(response);
+      },
     );
-    _decodeObject(response);
   }
 
   Future<ClientVisitDay> myClientVisits({DateTime? date}) async {
     final uri = Uri.parse(
       '$baseUrl/api/mobile/client-visits',
     ).replace(queryParameters: date == null ? null : {'date': _dateOnly(date)});
-    final response = await _client.get(uri, headers: await _authHeaders());
+    final response = await _get(uri, headers: await _authHeaders());
     return ClientVisitDay.fromJson(_decodeObject(response));
   }
 
@@ -959,7 +1280,8 @@ class ApiClient {
       'longitude': '$longitude',
       'accuracy_meters': '$accuracyMeters',
       if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
-      if (address != null && address.trim().isNotEmpty) 'address': address.trim(),
+      if (address != null && address.trim().isNotEmpty)
+        'address': address.trim(),
       if (clientCapturedAt != null)
         'client_captured_at': clientCapturedAt.toUtc().toIso8601String(),
     });
@@ -1086,7 +1408,7 @@ class ApiClient {
   }
 
   Future<List<WorkProjection>> myWorkProjections() async {
-    final response = await _client.get(
+    final response = await _get(
       Uri.parse('$baseUrl/api/mobile/work-projections'),
       headers: await _authHeaders(),
     );
@@ -1103,20 +1425,30 @@ class ApiClient {
     required DateTime startDate,
     required DateTime endDate,
     String? description,
+    String? idempotencyKey,
   }) async {
-    final response = await _client.post(
-      Uri.parse('$baseUrl/api/mobile/work-projections'),
-      headers: await _authHeaders(json: true),
-      body: jsonEncode({
-        'title': title,
-        'periodType': periodType,
-        'startDate': _dateOnly(startDate),
-        'endDate': _dateOnly(endDate),
-        if (description != null && description.trim().isNotEmpty)
-          'description': description.trim(),
-      }),
+    final key = idempotencyKey ?? createIdempotencyKey();
+    final payload = <String, dynamic>{
+      'title': title,
+      'periodType': periodType,
+      'startDate': _dateOnly(startDate),
+      'endDate': _dateOnly(endDate),
+      if (description != null && description.trim().isNotEmpty)
+        'description': description.trim(),
+    };
+    return _sendOrQueue<WorkProjection>(
+      kind: 'projection_create',
+      idempotencyKey: key,
+      payload: payload,
+      send: () async {
+        final response = await _client.post(
+          Uri.parse('$baseUrl/api/mobile/work-projections'),
+          headers: {...await _authHeaders(json: true), 'idempotency-key': key},
+          body: jsonEncode(payload),
+        );
+        return WorkProjection.fromJson(_decodeObject(response));
+      },
     );
-    return WorkProjection.fromJson(_decodeObject(response));
   }
 
   Future<WorkProjection> updateWorkProjection({
@@ -1128,16 +1460,24 @@ class ApiClient {
     final payload = <String, Object>{'progress': progress};
     if (status != null) payload['status'] = status;
     if (blockerNote != null) payload['blockerNote'] = blockerNote;
-    final response = await _client.patch(
-      Uri.parse('$baseUrl/api/mobile/work-projections/$projectionId'),
-      headers: await _authHeaders(json: true),
-      body: jsonEncode(payload),
+    final key = createIdempotencyKey();
+    return _sendOrQueue<WorkProjection>(
+      kind: 'projection_update',
+      idempotencyKey: key,
+      payload: {'projectionId': projectionId, ...payload},
+      send: () async {
+        final response = await _client.patch(
+          Uri.parse('$baseUrl/api/mobile/work-projections/$projectionId'),
+          headers: await _authHeaders(json: true),
+          body: jsonEncode(payload),
+        );
+        return WorkProjection.fromJson(_decodeObject(response));
+      },
     );
-    return WorkProjection.fromJson(_decodeObject(response));
   }
 
   Future<List<Payslip>> myPayslips() async {
-    final response = await _client.get(
+    final response = await _get(
       Uri.parse('$baseUrl/api/mobile/payslips'),
       headers: await _authHeaders(),
     );
@@ -1149,7 +1489,7 @@ class ApiClient {
   }
 
   Future<Payslip> payslip(String runId) async {
-    final response = await _client.get(
+    final response = await _get(
       Uri.parse('$baseUrl/api/mobile/payslips/$runId'),
       headers: await _authHeaders(),
     );
@@ -1158,7 +1498,7 @@ class ApiClient {
 
   Future<Uint8List?> attendancePhotoBytes(String path) async {
     if (path.isEmpty) return null;
-    final response = await _client.get(
+    final response = await _get(
       Uri.parse(photoUrl(path)),
       headers: await _authHeaders(),
     );
@@ -1174,6 +1514,51 @@ class ApiClient {
       return path;
     }
     return Uri.parse(baseUrl).resolve(path).toString();
+  }
+
+  Future<T> _sendOrQueue<T>({
+    required String kind,
+    required String idempotencyKey,
+    required Map<String, dynamic> payload,
+    required Future<T> Function() send,
+    Uint8List? attachmentBytes,
+    String? attachmentFilename,
+    String? attachmentContentType,
+  }) async {
+    try {
+      return await send();
+    } catch (error) {
+      final temporary = error is ApiException
+          ? error.statusCode >= 500 || error.statusCode == 408
+          : error is ConnectionUnavailableException ||
+                error is SocketException ||
+                error is HandshakeException ||
+                error is TlsException ||
+                error is TimeoutException ||
+                error is HttpException ||
+                error is http.ClientException;
+      if (!temporary) rethrow;
+      await submissionQueue.add(
+        idempotencyKey: idempotencyKey,
+        kind: kind,
+        payload: payload,
+        attachmentBytes: attachmentBytes,
+        attachmentFilename: attachmentFilename,
+        attachmentContentType: attachmentContentType,
+      );
+      throw const ApiException(
+        202,
+        'SAVED_OFFLINE',
+        'Pengajuan disimpan di perangkat dan menunggu koneksi untuk dikirim.',
+      );
+    }
+  }
+
+  MediaType _imageContentType(String filename) {
+    final lowerName = filename.toLowerCase();
+    if (lowerName.endsWith('.png')) return MediaType('image', 'png');
+    if (lowerName.endsWith('.webp')) return MediaType('image', 'webp');
+    return MediaType('image', 'jpeg');
   }
 
   Future<Map<String, String>> _authHeaders({

@@ -50,7 +50,7 @@ void main() {
     final active = await manager.ensureEndpoint(refresh: true);
     expect(active?.route, ConnectionRoute.local);
     expect(manager.routeLabel, 'Lokal Kantor');
-    expect(manager.endpointDisplay, contains('192.168.1.10:3000'));
+    expect(manager.endpointDisplay, 'Lokal · Online');
     expect(probed, ['public.test', '192.168.1.10']);
   });
 

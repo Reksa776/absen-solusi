@@ -158,11 +158,25 @@ const INCLUDE = {
 export async function submitWorkPermit(input: {
   ctx: TenantContext;
   body: Record<string, unknown>;
+  idempotencyKey?: string | null;
   proof?: PermitProofInput | undefined;
   ip?: string | null;
   userAgent?: string | null;
   now?: Date;
 }): Promise<WorkPermitSummary> {
+  const requestId = input.idempotencyKey ?? randomUUID();
+  if (!isUuid(requestId)) {
+    throw new HttpError(400, "INVALID_IDEMPOTENCY_KEY", "Kunci pengajuan tidak valid");
+  }
+  const replay = await withTenant(input.ctx, (db) =>
+    db.workPermit.findFirst({ where: { id: requestId }, include: INCLUDE }),
+  );
+  if (replay) {
+    if (replay.memberId !== input.ctx.memberId) {
+      throw new HttpError(409, "IDEMPOTENCY_CONFLICT", "Kunci pengajuan sudah digunakan");
+    }
+    return toSummary(replay);
+  }
   const permitType = parseType(input.body.permitType);
   const startDate = parseReportDay(
     typeof input.body.startDate === "string" ? input.body.startDate : "",
@@ -188,7 +202,7 @@ export async function submitWorkPermit(input: {
     );
   }
 
-  const id = randomUUID();
+  const id = requestId;
   const proof = input.proof
     ? await storePermitProof(id, input.proof)
     : { proofHash: null, proofFileName: null, proofContentType: null };

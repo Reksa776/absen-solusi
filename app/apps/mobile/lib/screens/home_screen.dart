@@ -15,6 +15,8 @@ import '../models/leave.dart';
 import '../models/member_device.dart';
 import '../models/office_location.dart';
 import '../models/offline_attendance.dart';
+import '../models/offline_client_visit.dart';
+import '../models/offline_submission.dart';
 import '../models/schedule.dart';
 import '../models/warning_letter.dart';
 import '../models/work_plan.dart';
@@ -108,7 +110,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   late final AttendanceReminderService _reminders;
   int _pendingOffline = 0;
   int _failedOffline = 0;
+  int _pendingSubmissions = 0;
+  int _failedSubmissions = 0;
+  int _pendingVisits = 0;
+  int _failedVisits = 0;
   String? _failedOfflineReason;
+  String? _offlineQueueError;
   List<OfflineAttendanceEntry> _pendingEntries = const [];
   bool _syncingOffline = false;
   Timer? _offlineRetry;
@@ -155,10 +162,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (!mounted) return;
       final connection = widget.auth.api.connection;
       if (connection != null) unawaited(connection.refresh());
-      if (_pendingOffline > 0 && !_syncingOffline) {
+      if (_hasOfflineItems && !_syncingOffline) {
         unawaited(_syncOffline(showMessage: false));
       }
       unawaited(widget.auth.syncOfflineClientVisits());
+      unawaited(widget.auth.syncOfflineSubmissions());
     });
     unawaited(
       PushRegistrar.register(
@@ -191,11 +199,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     await widget.auth.api.connection?.refresh();
     if (!mounted) return;
     await _refreshOffline();
-    if (_pendingOffline > 0 && !_syncingOffline) {
+    if (_hasOfflineItems && !_syncingOffline) {
       await _syncOffline(showMessage: false);
     }
     if (mounted && !_submitting) await _load(silent: true);
     unawaited(widget.auth.syncOfflineClientVisits());
+    unawaited(widget.auth.syncOfflineSubmissions());
   }
 
   void _onConnectionChanged() {
@@ -204,11 +213,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final connection = widget.auth.api.connection;
     if (connection != null &&
         !connection.isOffline &&
-        _pendingOffline > 0 &&
+        _hasOfflineItems &&
         !_syncingOffline) {
       unawaited(_syncOffline(showMessage: false));
     }
   }
+
+  bool get _hasOfflineItems =>
+      _pendingOffline > 0 || _pendingSubmissions > 0 || _pendingVisits > 0;
 
   void _onLiveSync() {
     if (mounted && !_submitting) unawaited(_load(silent: true));
@@ -622,6 +634,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _submitting = true;
       _error = null;
     });
+    final idempotencyKey = createIdempotencyKey();
     final deviceInfo = '${Theme.of(context).platform.name}-mobile';
     try {
       final api = widget.auth.api;
@@ -630,14 +643,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final remote = workMode == 'WFH' || workMode == 'WFC';
       if (remote && action == 'CHECK_IN') {
         // Simpan rencana kerja lebih dulu agar lampiran gambar ikut tersimpan.
-        final plan = await api.saveWorkPlan(
-          workMode: workMode,
-          locationNote: _locationNote,
-          items: _workPlanTitles,
-          planBytes: _planAttachmentBytes,
-          planFilename: _planAttachmentName,
-        );
-        if (mounted) setState(() => _workPlan = plan);
+        try {
+          final plan = await api.saveWorkPlan(
+            workMode: workMode,
+            locationNote: _locationNote,
+            items: _workPlanTitles,
+            planBytes: _planAttachmentBytes,
+            planFilename: _planAttachmentName,
+          );
+          if (mounted) setState(() => _workPlan = plan);
+        } on ApiException catch (error) {
+          // Rencana tersimpan di antrean; lanjutkan agar absensi juga masuk
+          // antrean dengan urutan yang sama.
+          if (error.code != 'SAVED_OFFLINE') rethrow;
+        }
       }
       final AttendanceLog recorded;
       if (action == 'CHECK_IN') {
@@ -653,6 +672,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           locationNote: remote ? _locationNote : null,
           workPlanItems: remote ? _workPlanTitles : const [],
           clientCapturedAt: capturedAt,
+          idempotencyKey: idempotencyKey,
         );
       } else {
         recorded = await api.checkOut(
@@ -666,6 +686,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           outOfTownReason: reason,
           locationNote: remote ? _locationNote : null,
           clientCapturedAt: capturedAt,
+          idempotencyKey: idempotencyKey,
         );
       }
       // Perbarui state lokal segera agar tombol langsung kembali ke state
@@ -700,14 +721,28 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       // Gangguan server sementara (5xx/408) atau kedua endpoint gagal tetap
       // disimpan ke antrean offline; penolakan validasi tetap ditampilkan.
       if (error.statusCode >= 500 || error.statusCode == 408) {
-        await _saveOffline(action, gps, photo, deviceInfo, capturedAt);
+        await _saveOffline(
+          action,
+          gps,
+          photo,
+          deviceInfo,
+          capturedAt,
+          idempotencyKey,
+        );
       } else if (!mounted) {
         return;
       } else {
         setState(() => _error = messageForApiError(error));
       }
     } catch (_) {
-      await _saveOffline(action, gps, photo, deviceInfo, capturedAt);
+      await _saveOffline(
+        action,
+        gps,
+        photo,
+        deviceInfo,
+        capturedAt,
+        idempotencyKey,
+      );
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -725,6 +760,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       setState(() => _workPlan = plan);
     } on ApiException catch (error) {
       if (!mounted) return;
+      if (error.code == 'SAVED_OFFLINE') await _refreshOffline();
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(messageForApiError(error))));
     } catch (_) {
@@ -738,17 +774,55 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _refreshOffline() async {
-    final all = await _offlineQueue.all();
+    List<OfflineAttendanceEntry>? all;
+    List<OfflineSubmissionEntry>? submissions;
+    List<OfflineClientVisitEntry>? visits;
+    final errors = <String>[];
+    try {
+      all = await _offlineQueue.all();
+    } on OfflineQueueDataException catch (error) {
+      errors.add(error.message);
+    }
+    try {
+      submissions = await widget.auth.api.submissionQueue.all();
+    } on OfflineQueueDataException catch (error) {
+      errors.add(error.message);
+    }
+    try {
+      visits = await widget.auth.visitQueue.all();
+    } on OfflineQueueDataException catch (error) {
+      errors.add(error.message);
+    }
     if (!mounted) return;
-    final pending = all
-        .where((entry) => !entry.isFailed)
-        .toList(growable: false);
-    final failed = all.where((entry) => entry.isFailed).toList(growable: false);
+    final loadedAttendance = all;
+    final loadedSubmissions = submissions;
+    final loadedVisits = visits;
     setState(() {
-      _pendingOffline = pending.length;
-      _pendingEntries = pending;
-      _failedOffline = failed.length;
-      _failedOfflineReason = failed.isEmpty ? null : failed.last.lastError;
+      _offlineQueueError = errors.isEmpty ? null : 'Sebagian antrean offline tidak bisa dibaca. Data lama tetap dipertahankan.';
+      if (loadedAttendance != null) {
+        final pending = loadedAttendance
+            .where((entry) => !entry.isFailed)
+            .toList();
+        final failed = loadedAttendance
+            .where((entry) => entry.isFailed)
+            .toList();
+        _pendingOffline = pending.length;
+        _pendingEntries = pending;
+        _failedOffline = failed.length;
+        _failedOfflineReason = failed.isEmpty ? null : failed.last.lastError;
+      }
+      if (loadedSubmissions != null) {
+        _pendingSubmissions = loadedSubmissions
+            .where((entry) => !entry.isFailed)
+            .length;
+        _failedSubmissions = loadedSubmissions
+            .where((entry) => entry.isFailed)
+            .length;
+      }
+      if (loadedVisits != null) {
+        _pendingVisits = loadedVisits.where((entry) => !entry.isFailed).length;
+        _failedVisits = loadedVisits.where((entry) => entry.isFailed).length;
+      }
     });
   }
 
@@ -758,6 +832,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     Uint8List photo,
     String deviceInfo,
     DateTime capturedAt,
+    String idempotencyKey,
   ) async {
     try {
       final existing = await _offlineQueue.all();
@@ -778,7 +853,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         );
         return;
       }
-      final key = createIdempotencyKey();
+      final key = idempotencyKey;
       final directory =
           await (widget.offlineDirectory ?? offlineAttendancePhotoDirectory)();
       await directory.create(recursive: true);
@@ -818,6 +893,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ),
         ),
       );
+    } on OfflineQueueDataException catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _offlineQueueError = 'Antrean absensi tidak dapat dibaca. Data lama tetap dipertahankan.';
+        _error = 'Absensi baru belum tersimpan di perangkat.';
+      });
     } catch (_) {
       if (!mounted) return;
       setState(
@@ -832,29 +913,47 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     bool showMessage = true,
   }) async {
     if (_syncingOffline) return;
-    if (_pendingOffline == 0 && !(retryFailed && _failedOffline > 0)) return;
+    if (_pendingOffline == 0 &&
+        _pendingSubmissions == 0 &&
+        _pendingVisits == 0 &&
+        !(retryFailed &&
+            (_failedOffline > 0 ||
+                _failedSubmissions > 0 ||
+                _failedVisits > 0))) {
+      return;
+    }
     setState(() => _syncingOffline = true);
     try {
-      final synced = await _offlineQueue.sync(
-        (entry) => widget.auth.api.syncOfflineAttendance(entry),
+      var synced = 0;
+      if (_pendingOffline > 0 || (retryFailed && _failedOffline > 0)) {
+        synced += await _offlineQueue.sync(
+          (entry) => widget.auth.api.syncOfflineAttendance(entry),
+          retryFailed: retryFailed,
+          isPermanentFailure: isPermanentSyncError,
+        );
+      }
+      synced += await widget.auth.syncOfflineSubmissions(
         retryFailed: retryFailed,
-        isPermanentFailure: isPermanentSyncError,
+      );
+      synced += await widget.auth.syncOfflineClientVisits(
+        retryFailed: retryFailed,
       );
       await _refreshOffline();
       if (!mounted) return;
       if (synced > 0) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('$synced absensi offline berhasil disinkronkan.'),
+            content: Text('$synced item offline berhasil disinkronkan.'),
           ),
         );
         await _load();
       } else if (showMessage) {
+        final failed = _failedOffline + _failedSubmissions + _failedVisits;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              _failedOffline > 0
-                  ? 'Sinkronisasi ditolak server: ${_failedOfflineReason ?? 'periksa data absensi'}.'
+              failed > 0
+                  ? 'Ada $failed item gagal disinkronkan. Periksa data lalu coba lagi.'
                   : 'Sinkronisasi gagal. Periksa koneksi Anda.',
             ),
           ),
@@ -892,8 +991,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
-  void _openPage(Widget page) {
-    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+  Future<void> _openPage(Widget page) async {
+    await Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => page));
+    if (!mounted) return;
+    await _refreshOffline();
+    await _load(silent: true);
   }
 
   Future<void> _openCorrection() async {
@@ -905,7 +1008,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ),
       ),
     );
-    if (saved == true && mounted) await _load();
+    if (saved == true && mounted) {
+      await _refreshOffline();
+      await _load();
+    }
   }
 
   List<WarningLetter> get _activeWarnings =>
@@ -1182,9 +1288,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                       _deviceBanner(_device!),
                                       const SizedBox(height: 10),
                                     ],
-                                    if (_pendingOffline > 0 ||
-                                        _failedOffline > 0) ...[
+                                    if (_hasOfflineItems ||
+                                        _failedOffline > 0 ||
+                                        _failedSubmissions > 0 ||
+                                        _failedVisits > 0) ...[
                                       _offlineBanner(),
+                                      const SizedBox(height: 10),
+                                    ],
+                                    if (_offlineQueueError != null) ...[
+                                      _offlineQueueErrorBanner(),
                                       const SizedBox(height: 10),
                                     ],
                                     _companyScheduleCard(),
@@ -1417,8 +1529,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         : AppColors.yellowLine;
     return Tooltip(
       message: connection.isOffline
-          ? 'Tidak ada endpoint yang dapat dijangkau'
-          : 'Endpoint aktif: ${connection.active.baseUrl}',
+          ? 'Tidak ada koneksi ke server'
+          : 'API ${connection.route == ConnectionRoute.local ? 'Lokal' : 'Publik'} aktif. Ketuk untuk memeriksa ulang.',
       child: InkWell(
         key: const Key('home-connection-route'),
         borderRadius: BorderRadius.circular(999),
@@ -2310,16 +2422,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Widget _offlineBanner() {
-    final hasFailed = _failedOffline > 0;
+    final hasFailed =
+        _failedOffline > 0 || _failedSubmissions > 0 || _failedVisits > 0;
     final foreground = hasFailed ? AppColors.danger : AppColors.yellowInk;
     final background = hasFailed ? AppColors.dangerSoft : AppColors.yellowSoft;
     final border = hasFailed
         ? AppColors.danger.withValues(alpha: 0.28)
         : AppColors.yellowLine;
-    final label = _pendingOffline > 0
-        ? '$_pendingOffline absensi menunggu sinkronisasi'
-              '${hasFailed ? ' · $_failedOffline gagal' : ''}'
-        : '$_failedOffline absensi gagal disinkronkan';
+    final pending = <String>[
+      if (_pendingOffline > 0) '$_pendingOffline absensi',
+      if (_pendingSubmissions > 0) '$_pendingSubmissions pengajuan',
+      if (_pendingVisits > 0) '$_pendingVisits kunjungan',
+    ];
+    final failed = _failedOffline + _failedSubmissions + _failedVisits;
+    final label = [
+      if (pending.isNotEmpty) '${pending.join(' · ')} menunggu sinkronisasi',
+      if (failed > 0) '$failed gagal',
+    ].join(' · ');
     return Container(
       key: const Key('offline-queue-banner'),
       padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
@@ -2369,6 +2488,32 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
     );
   }
+
+  Widget _offlineQueueErrorBanner() => Container(
+    key: const Key('offline-queue-error'),
+    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
+    decoration: BoxDecoration(
+      color: AppColors.dangerSoft,
+      borderRadius: BorderRadius.circular(10),
+      border: Border.all(color: AppColors.danger.withValues(alpha: 0.28)),
+    ),
+    child: Row(
+      children: [
+        const Icon(Icons.error_outline, size: 17, color: AppColors.danger),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            _offlineQueueError!,
+            style: const TextStyle(
+              fontSize: 11.5,
+              color: AppColors.danger,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 
   Widget _buildWarningBanner(WarningLetter item) {
     return Material(

@@ -47,6 +47,7 @@ export async function POST(request: Request): Promise<Response> {
     const permit = await submitWorkPermit({
       ctx,
       body: payload.body,
+      idempotencyKey: request.headers.get("idempotency-key"),
       proof: payload.proof,
       ip: getClientIp(request),
       userAgent: request.headers.get("user-agent"),

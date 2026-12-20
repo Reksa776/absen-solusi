@@ -514,10 +514,24 @@ export async function getMyLeaveBalance(input: {
 export async function submitLeaveRequest(input: {
   ctx: TenantContext;
   body: Record<string, unknown>;
+  idempotencyKey?: string | null;
   ip?: string | null;
   userAgent?: string | null;
   now?: Date;
 }): Promise<LeaveRequestSummary> {
+  const requestId = input.idempotencyKey ?? randomUUID();
+  if (!isUuid(requestId)) {
+    throw new HttpError(400, "INVALID_IDEMPOTENCY_KEY", "Kunci pengajuan tidak valid");
+  }
+  const replay = await withTenant(input.ctx, (db) =>
+    db.leaveRequest.findFirst({ where: { id: requestId }, include: INCLUDE }),
+  );
+  if (replay) {
+    if (replay.memberId !== input.ctx.memberId) {
+      throw new HttpError(409, "IDEMPOTENCY_CONFLICT", "Kunci pengajuan sudah digunakan");
+    }
+    return toSummary(replay);
+  }
   const leaveType = parseType(input.body.leaveType);
   const startDate = parseLeaveDay(
     typeof input.body.startDate === "string" ? input.body.startDate : "",
@@ -607,7 +621,7 @@ export async function submitLeaveRequest(input: {
       }
       const row = await tx.leaveRequest.create({
         data: {
-          id: randomUUID(),
+          id: requestId,
           tenantId: input.ctx.tenantId,
           memberId: input.ctx.memberId,
           leaveType,

@@ -53,6 +53,7 @@ class _AbsensiAppState extends State<AbsensiApp> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed && widget.auth.isAuthenticated) {
       unawaited(widget.auth.refreshSession());
       unawaited(widget.auth.syncOfflineClientVisits());
+      unawaited(widget.auth.syncOfflineSubmissions());
     }
   }
 
@@ -65,6 +66,7 @@ class _AbsensiAppState extends State<AbsensiApp> with WidgetsBindingObserver {
     }
     if (widget.auth.isAuthenticated) {
       unawaited(widget.auth.syncOfflineClientVisits());
+      unawaited(widget.auth.syncOfflineSubmissions());
     }
   }
 

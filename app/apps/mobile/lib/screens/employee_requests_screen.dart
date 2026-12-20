@@ -158,6 +158,13 @@ class _EmployeeRequestsScreenState extends State<EmployeeRequestsScreen> {
       await _load();
     } on ApiException catch (error) {
       if (!mounted) return;
+      if (error.code == 'SAVED_OFFLINE') {
+        _overtimeReason.clear();
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(messageForApiError(error))));
+        await _load();
+        return;
+      }
       setState(() => _error = messageForApiError(error));
     } catch (_) {
       if (!mounted) return;
@@ -178,9 +185,7 @@ class _EmployeeRequestsScreenState extends State<EmployeeRequestsScreen> {
       return;
     }
     if (_wfhPlan.titles.isEmpty) {
-      setState(
-        () => _error = 'Rencana kerja $modeLabel minimal 1 tugas.',
-      );
+      setState(() => _error = 'Rencana kerja $modeLabel minimal 1 tugas.');
       return;
     }
     if (_wfhReason.text.trim().length < 10) {
@@ -204,17 +209,38 @@ class _EmployeeRequestsScreenState extends State<EmployeeRequestsScreen> {
       if (!mounted) return;
       _wfhReason.clear();
       _wfhPlan.locationController.clear();
-      for (var index = _wfhPlan.itemControllers.length - 1; index > 0; index--) {
+      for (
+        var index = _wfhPlan.itemControllers.length - 1;
+        index > 0;
+        index--
+      ) {
         _wfhPlan.itemControllers.removeAt(index).dispose();
       }
       _wfhPlan.itemControllers.first.clear();
       _wfhPlan.attachmentBytes = null;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Pengajuan $modeLabel terkirim.')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Pengajuan $modeLabel terkirim.')));
       await _load();
     } on ApiException catch (error) {
       if (!mounted) return;
+      if (error.code == 'SAVED_OFFLINE') {
+        _wfhReason.clear();
+        _wfhPlan.locationController.clear();
+        for (
+          var index = _wfhPlan.itemControllers.length - 1;
+          index > 0;
+          index--
+        ) {
+          _wfhPlan.itemControllers.removeAt(index).dispose();
+        }
+        _wfhPlan.itemControllers.first.clear();
+        _wfhPlan.attachmentBytes = null;
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(messageForApiError(error))));
+        await _load();
+        return;
+      }
       setState(() => _error = messageForApiError(error));
     } catch (_) {
       if (!mounted) return;
@@ -231,7 +257,9 @@ class _EmployeeRequestsScreenState extends State<EmployeeRequestsScreen> {
       firstDate: DateUtils.dateOnly(_now),
       lastDate: DateUtils.dateOnly(_now.add(const Duration(days: 90))),
       initialDate: initial,
-      helpText: overtime ? 'Tanggal lembur' : 'Tanggal ${_mode == 'WFC' ? 'WFC' : 'WFH'}',
+      helpText: overtime
+          ? 'Tanggal lembur'
+          : 'Tanggal ${_mode == 'WFC' ? 'WFC' : 'WFH'}',
     );
     if (picked == null) return;
     setState(() {

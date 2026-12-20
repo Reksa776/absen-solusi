@@ -53,6 +53,7 @@ class AuthService extends ChangeNotifier {
   bool _busy = false;
   bool _offline = false;
   bool _syncingVisits = false;
+  bool _syncingSubmissions = false;
   String? _error;
 
   SessionProfile? get profile => _profile;
@@ -94,6 +95,7 @@ class AuthService extends ChangeNotifier {
         await _startPushSync();
         await _startBackgroundSync();
         unawaited(syncOfflineClientVisits());
+        unawaited(syncOfflineSubmissions());
         return true;
       } on ApiException catch (error) {
         if (error.statusCode == 401 || error.statusCode == 403) {
@@ -149,6 +151,7 @@ class AuthService extends ChangeNotifier {
       await _startPushSync();
       await _startBackgroundSync();
       unawaited(syncOfflineClientVisits());
+      unawaited(syncOfflineSubmissions());
       return true;
     } on ApiException catch (error) {
       // Server sedang bermasalah (5xx/timeout gateway): coba login offline.
@@ -214,6 +217,7 @@ class AuthService extends ChangeNotifier {
       }
       notifyListeners();
       unawaited(syncOfflineClientVisits());
+      unawaited(syncOfflineSubmissions());
     } on ApiException catch (error) {
       if (error.statusCode == 401 || error.statusCode == 403) {
         await api.clearToken();
@@ -234,12 +238,12 @@ class AuthService extends ChangeNotifier {
   /// Sinkronkan antrean kunjungan offline secara FIFO. Tanpa sesi aktif,
   /// item dibiarkan PENDING (menunggu login) dan tidak dianggap gagal.
   Future<int> syncOfflineClientVisits({bool retryFailed = false}) async {
-    if (!isAuthenticated || _syncingVisits) return 0;
-    final pending = await visitQueue.pending();
-    final failed = retryFailed ? await visitQueue.failed() : const [];
-    if (pending.isEmpty && failed.isEmpty) return 0;
+    if (!isAuthenticated || _offline || _syncingVisits) return 0;
     _syncingVisits = true;
     try {
+      final pending = await visitQueue.pending();
+      final failed = retryFailed ? await visitQueue.failed() : const [];
+      if (pending.isEmpty && failed.isEmpty) return 0;
       final synced = await visitQueue.sync(
         (entry) => api.syncOfflineClientVisit(entry),
         retryFailed: retryFailed,
@@ -251,6 +255,30 @@ class AuthService extends ChangeNotifier {
       return 0;
     } finally {
       _syncingVisits = false;
+    }
+  }
+
+  /// Sinkronkan semua pengajuan karyawan yang diantrikan saat API tidak ada.
+  /// Hanya sesi yang sudah diverifikasi server boleh mengirim antrean.
+  Future<int> syncOfflineSubmissions({bool retryFailed = false}) async {
+    if (!isAuthenticated || _offline || _syncingSubmissions) return 0;
+    final queue = api.submissionQueue;
+    _syncingSubmissions = true;
+    try {
+      final pending = await queue.pending();
+      final failed = retryFailed ? await queue.failed() : const [];
+      if (pending.isEmpty && failed.isEmpty) return 0;
+      final synced = await queue.sync(
+        api.syncOfflineSubmission,
+        retryFailed: retryFailed,
+        isPermanentFailure: isPermanentSyncError,
+      );
+      if (synced > 0) notifyListeners();
+      return synced;
+    } catch (_) {
+      return 0;
+    } finally {
+      _syncingSubmissions = false;
     }
   }
 
@@ -385,6 +413,8 @@ bool _isNetworkFailure(Object error) {
 
 String messageForApiError(ApiException error) {
   switch (error.code) {
+    case 'SAVED_OFFLINE':
+      return 'Disimpan di perangkat. Akan dikirim otomatis saat koneksi pulih.';
     case 'INVALID_CREDENTIALS':
       return 'Email atau password salah.';
     case 'RATE_LIMITED':

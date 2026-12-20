@@ -198,9 +198,23 @@ export async function listWorkspaceWorkProjections(input: {
 export async function createWorkProjection(input: {
   ctx: TenantContext;
   body: Record<string, unknown>;
+  idempotencyKey?: string | null;
   ip?: string | null;
   userAgent?: string | null;
 }): Promise<WorkProjectionSummary> {
+  const id = input.idempotencyKey ?? randomUUID();
+  if (!isUuid(id)) {
+    throw new HttpError(400, "INVALID_IDEMPOTENCY_KEY", "Kunci proyeksi tidak valid");
+  }
+  const replay = await withTenant(input.ctx, (db) =>
+    db.workProjection.findFirst({ where: { id }, include: INCLUDE }),
+  );
+  if (replay) {
+    if (replay.memberId !== input.ctx.memberId) {
+      throw new HttpError(409, "IDEMPOTENCY_CONFLICT", "Kunci proyeksi sudah digunakan");
+    }
+    return toSummary(replay);
+  }
   const title = typeof input.body.title === "string" ? input.body.title.trim() : "";
   if (title.length < 3 || title.length > 160) {
     throw new HttpError(400, "INVALID_TITLE", "Judul proyeksi 3–160 karakter");
@@ -236,7 +250,6 @@ export async function createWorkProjection(input: {
   if (status === "BLOCKED" && !blockerNote) {
     throw new HttpError(400, "BLOCKER_REQUIRED", "Catatan kendala wajib diisi untuk status BLOCKED");
   }
-  const id = randomUUID();
   const created = await withTenant(input.ctx, (db) =>
     db.$transaction(async (tx) => {
       const row = await tx.workProjection.create({

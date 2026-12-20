@@ -174,6 +174,12 @@ class _LeaveFormScreenState extends State<LeaveFormScreen> {
       Navigator.of(context).pop(true);
     } on ApiException catch (error) {
       if (!mounted) return;
+      if (error.code == 'SAVED_OFFLINE') {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(messageForApiError(error))));
+        Navigator.of(context).pop(true);
+        return;
+      }
       setState(() => _error = messageForApiError(error));
     } catch (_) {
       if (!mounted) return;

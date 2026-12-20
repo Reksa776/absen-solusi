@@ -17,6 +17,7 @@ export async function POST(request: Request): Promise<Response> {
       await submitLeaveRequest({
         ctx,
         body: await readJsonBody(request),
+        idempotencyKey: request.headers.get("idempotency-key"),
         ip: getClientIp(request),
         userAgent: request.headers.get("user-agent"),
       }),
