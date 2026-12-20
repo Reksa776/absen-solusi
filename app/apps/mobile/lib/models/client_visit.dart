@@ -229,6 +229,9 @@ class PayslipItem {
     required this.attendanceAllowance,
     required this.transportAllowance,
     required this.mealAllowance,
+    required this.presentDays,
+    required this.absentDays,
+    required this.scheduledDays,
     required this.overtimeMinutes,
     required this.overtimePay,
     required this.lateMinutes,
@@ -249,6 +252,9 @@ class PayslipItem {
       attendanceAllowance: json['attendanceAllowance'] as int? ?? 0,
       transportAllowance: json['transportAllowance'] as int? ?? 0,
       mealAllowance: json['mealAllowance'] as int? ?? 0,
+      presentDays: json['presentDays'] as int? ?? 0,
+      absentDays: json['absentDays'] as int? ?? 0,
+      scheduledDays: json['scheduledDays'] as int? ?? 0,
       overtimeMinutes: json['overtimeMinutes'] as int? ?? 0,
       overtimePay: json['overtimePay'] as int? ?? 0,
       lateMinutes: json['lateMinutes'] as int? ?? 0,
@@ -268,6 +274,9 @@ class PayslipItem {
   final int attendanceAllowance;
   final int transportAllowance;
   final int mealAllowance;
+  final int presentDays;
+  final int absentDays;
+  final int scheduledDays;
   final int overtimeMinutes;
   final int overtimePay;
   final int lateMinutes;

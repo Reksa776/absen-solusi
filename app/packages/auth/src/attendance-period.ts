@@ -1,4 +1,5 @@
 import { isUuid, withTenant, writeAudit, type TenantContext } from "@absensi/database";
+import { ADMIN_ROLE_KEYS } from "@absensi/permissions";
 
 import { csvDocument, csvRow } from "./csv.js";
 import { HttpError } from "./http.js";
@@ -146,6 +147,7 @@ export async function getAttendancePeriodSummary(
         db.workspaceMember.findMany({
           where: {
             status: "ACTIVE",
+            roles: { none: { role: { key: { in: [...ADMIN_ROLE_KEYS] } } } },
             ...(input.memberId ? { id: input.memberId } : {}),
           },
           include: {

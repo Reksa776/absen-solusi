@@ -23,6 +23,7 @@ async function csrfToken(): Promise<string> {
 
 type Member = {
   id: string;
+  photoUrl: string | null;
   status: string;
   joinedAt: string | null;
   officeLocationId: string | null;
@@ -345,7 +346,16 @@ export function MemberAdmin({
               {visibleMembers.map((member) => (
                 <tr key={member.id}>
                   <td>
-                    <span className="cell-title">{member.user.name}</span>
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: "0.65rem" }}>
+                      {member.photoUrl ? (
+                        <img src={member.photoUrl} alt="" width={38} height={38} style={{ borderRadius: "50%", objectFit: "cover" }} />
+                      ) : (
+                        <span aria-hidden="true" style={{ width: 38, height: 38, borderRadius: "50%", display: "grid", placeItems: "center", color: "var(--green-800, #087443)", background: "var(--green-100, #dcfce8)", fontWeight: 700 }}>
+                          {member.user.name.trim().slice(0, 1).toUpperCase() || "K"}
+                        </span>
+                      )}
+                      <span className="cell-title">{member.user.name}</span>
+                    </span>
                   </td>
                   <td className="muted">{member.user.email}</td>
                   <td>

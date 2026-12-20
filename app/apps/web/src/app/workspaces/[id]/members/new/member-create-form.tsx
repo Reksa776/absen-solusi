@@ -55,6 +55,7 @@ export function MemberCreateForm({
   workspaceId,
   memberId,
   initialValues,
+  initialPhotoUrl,
   divisions,
   positions,
   offices,
@@ -64,6 +65,7 @@ export function MemberCreateForm({
   workspaceId: string;
   memberId?: string;
   initialValues?: Record<string, string>;
+  initialPhotoUrl?: string | null;
   divisions: DivisionOption[];
   positions: PositionOption[];
   offices: OfficeOption[];
@@ -72,6 +74,8 @@ export function MemberCreateForm({
 }) {
   const router = useRouter();
   const [form, setForm] = useState<FormValues>(() => ({ ...INITIAL, ...initialValues }));
+  const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [photoPreviewUrl, setPhotoPreviewUrl] = useState(initialPhotoUrl ?? null);
   const editing = Boolean(memberId);
   const [sameAddress, setSameAddress] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -204,8 +208,30 @@ export function MemberCreateForm({
       });
       const body = (await response.json().catch(() => ({}))) as {
         error?: { message?: string };
+        memberId?: string;
       };
       if (!response.ok) throw new Error(body.error?.message ?? "Data karyawan gagal disimpan.");
+      const savedMemberId = editing ? memberId : body.memberId;
+      if (photoFile) {
+        if (!savedMemberId) throw new Error("Data tersimpan, tetapi ID karyawan untuk foto tidak ditemukan.");
+        const photoData = new FormData();
+        photoData.set("photo", photoFile);
+        const photoResponse = await fetch(
+          `/api/workspaces/${workspaceId}/members/${savedMemberId}/photo`,
+          {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "x-csrf-token": token },
+            body: photoData,
+          },
+        );
+        const photoBody = (await photoResponse.json().catch(() => ({}))) as {
+          error?: { message?: string };
+        };
+        if (!photoResponse.ok) {
+          throw new Error(`Data karyawan tersimpan, tetapi foto gagal diunggah: ${photoBody.error?.message ?? "coba lagi"}`);
+        }
+      }
       if (editing && password) {
         const reset = await fetch(`/api/workspaces/${workspaceId}/members/${memberId}/password`, {
           method: "PATCH",
@@ -231,6 +257,27 @@ export function MemberCreateForm({
 
   return (
     <form className="employee-create" onSubmit={(event) => void submit(event)}>
+      <section className="form-card employee-create-section">
+        <header className="employee-section-head">
+          <span className="employee-section-icon" aria-hidden="true">Foto</span>
+          <div><h2 className="section-title">Foto profil</h2><p className="section-note">Pilih foto JPEG, PNG, atau WebP maksimal 5 MB. Foto yang diunggah admin langsung aktif.</p></div>
+        </header>
+        <div className="form-grid" style={{ alignItems: "center" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "1rem" }}>
+            {photoPreviewUrl ? (
+              <img src={photoPreviewUrl} alt="Pratinjau foto profil karyawan" width={88} height={88} style={{ borderRadius: "50%", objectFit: "cover", border: "1px solid var(--line, #dce4e1)" }} />
+            ) : (
+              <div aria-label="Belum ada foto profil" style={{ width: 88, height: 88, borderRadius: "50%", display: "grid", placeItems: "center", color: "var(--muted)", background: "var(--surface-muted, #f1f5f3)", border: "1px solid var(--line, #dce4e1)" }}>Belum ada foto</div>
+            )}
+            <label className="field">Pilih foto<input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => {
+              const file = event.target.files?.[0] ?? null;
+              setPhotoFile(file);
+              if (photoPreviewUrl?.startsWith("blob:")) URL.revokeObjectURL(photoPreviewUrl);
+              setPhotoPreviewUrl(file ? URL.createObjectURL(file) : initialPhotoUrl ?? null);
+            }} disabled={busy} /></label>
+          </div>
+        </div>
+      </section>
       <section className="form-card employee-create-section">
         <header className="employee-section-head">
           <span className="employee-section-icon" aria-hidden="true">01</span>

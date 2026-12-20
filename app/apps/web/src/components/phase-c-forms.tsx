@@ -541,8 +541,6 @@ type PayrollSetting = {
   transportAllowance: number;
   mealAllowance: number;
   overtimeHourlyRate: number;
-  lateDeductionPerMinute: number;
-  lateDeductionPerIncident: number;
   sp1Deduction: number;
   sp2Deduction: number;
   sp3Deduction: number;
@@ -554,8 +552,6 @@ const PAYROLL_FIELDS: Array<{ key: keyof PayrollSetting; label: string }> = [
   { key: "transportAllowance", label: "Tunjangan transport" },
   { key: "mealAllowance", label: "Tunjangan makan" },
   { key: "overtimeHourlyRate", label: "Tarif lembur / jam" },
-  { key: "lateDeductionPerMinute", label: "Potongan telat / menit" },
-  { key: "lateDeductionPerIncident", label: "Potongan telat / kejadian" },
   { key: "sp1Deduction", label: "Potongan SP1" },
   { key: "sp2Deduction", label: "Potongan SP2" },
   { key: "sp3Deduction", label: "Potongan SP3" },
@@ -593,6 +589,7 @@ export function PayrollSettingsForm({ workspaceId, initial }: { workspaceId: str
           <label className="field" key={field.key}>{field.label}<input type="number" min={0} value={form[field.key] ?? "0"} onChange={(e) => setForm({ ...form, [field.key]: e.target.value })} /></label>
         ))}
       </div>
+      <p className="section-note" style={{ marginTop: "0.8rem" }}>Potongan telat otomatis sebesar ½ upah harian untuk setiap kejadian. Tunjangan hadir, transport, dan makan dihitung proporsional terhadap hari hadir.</p>
       <div className="btn-row" style={{ marginTop: "0.9rem" }}><button className="btn btn--primary" disabled={busy}>{busy ? "Menyimpan…" : "Simpan pengaturan gaji"}</button></div>
     </form>
   );

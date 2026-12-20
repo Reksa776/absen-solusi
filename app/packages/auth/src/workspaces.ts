@@ -624,6 +624,7 @@ export type ListWorkspaceMembersInput = {
 
 export type WorkspaceMemberSummary = {
   id: string;
+  photoUrl: string | null;
   status: string;
   joinedAt: string | null;
   officeLocationId: string | null;
@@ -683,6 +684,7 @@ export async function listWorkspaceMembers(
     return {
       members: rows.map((row) => ({
         id: row.id,
+        photoUrl: row.photoUrl,
         status: row.status,
         joinedAt: row.joinedAt ? row.joinedAt.toISOString() : null,
         officeLocationId: row.officeLocationId,

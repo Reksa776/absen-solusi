@@ -10,6 +10,7 @@ import {
   createWorkPatternRuleIndex,
   evaluateAttendanceSchedule,
   isOvernightPattern,
+  isScheduledWorkday,
   timeToMinutes,
   workPatternRuleFor,
   zonedMinutesOfDay,
@@ -544,12 +545,35 @@ export async function recordAttendance(input: RecordAttendanceInput): Promise<At
       const scheduleRule = workPatternRuleFor(patternIndex, input.ctx.memberId, workDate);
       const scheduleTimezone =
         scheduleRule?.timezone ?? selectedOffice?.timezone ?? timezone;
-      const scheduleEvaluation = evaluateAttendanceSchedule({
-        type: input.type,
-        at: eventTime,
-        rule: scheduleRule,
-        timezone: scheduleTimezone,
-      });
+      const fallbackWorkday =
+        !scheduleRule &&
+        selectedOffice !== null &&
+        isScheduledWorkday(null, workDate.getUTCDay());
+      const fallbackLateMinutes =
+        input.type === "CHECK_IN" && fallbackWorkday && selectedOffice
+          ? Math.max(
+              0,
+              zonedMinutesOfDay(eventTime, scheduleTimezone) -
+                timeToMinutes(selectedOffice.workStart) -
+                (attendanceSetting?.defaultLateToleranceMinutes ?? 15),
+            )
+          : 0;
+      const scheduleEvaluation = scheduleRule
+        ? evaluateAttendanceSchedule({
+            type: input.type,
+            at: eventTime,
+            rule: scheduleRule,
+            timezone: scheduleTimezone,
+          })
+        : {
+            status: fallbackWorkday
+              ? fallbackLateMinutes > 0
+                ? ("LATE" as const)
+                : ("ON_TIME" as const)
+              : ("OFF_DAY" as const),
+            lateMinutes: fallbackLateMinutes,
+            earlyLeaveMinutes: 0,
+          };
 
       const startTime = scheduleRule?.startTime ?? selectedOffice?.workStart;
       const endTime = scheduleRule?.endTime ?? selectedOffice?.workEnd;
@@ -837,20 +861,43 @@ export async function listMyAttendance(input: {
   to?: string | undefined;
 }) {
   return withTenant(input.ctx, async (db) => {
-    const rows = await db.attendanceLog.findMany({
-      where: {
-        memberId: input.ctx.memberId,
-        ...(input.from || input.to
-          ? {
-              workDate: {
-                ...(input.from ? { gte: new Date(`${input.from}T00:00:00Z`) } : {}),
-                ...(input.to ? { lte: new Date(`${input.to}T00:00:00Z`) } : {}),
-              },
-            }
-          : {}),
-      },
-      orderBy: { timestampServer: "desc" },
-    });
+    const [rows, member, offices, attendanceSetting, patternAssignment] = await Promise.all([
+      db.attendanceLog.findMany({
+        where: {
+          memberId: input.ctx.memberId,
+          ...(input.from || input.to
+            ? {
+                workDate: {
+                  ...(input.from ? { gte: new Date(`${input.from}T00:00:00Z`) } : {}),
+                  ...(input.to ? { lte: new Date(`${input.to}T00:00:00Z`) } : {}),
+                },
+              }
+            : {}),
+        },
+        orderBy: { timestampServer: "desc" },
+      }),
+      db.workspaceMember.findFirst({
+        where: { id: input.ctx.memberId },
+        select: { officeLocationId: true },
+      }),
+      db.officeLocation.findMany({
+        where: { isActive: true },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      }),
+      db.attendanceSetting.findFirst(),
+      db.workPatternAssignment.findFirst({
+        where: { memberId: input.ctx.memberId },
+        include: { workPattern: { include: { days: true } } },
+      }),
+    ]);
+    const office = (member?.officeLocationId
+      ? offices.find((row) => row.id === member.officeLocationId)
+      : null) ?? offices[0] ?? null;
+    const patternIndex = createWorkPatternRuleIndex(
+      patternAssignment
+        ? [{ memberId: input.ctx.memberId, workPattern: patternAssignment.workPattern }]
+        : [],
+    );
     // Terbaru di atas menurut waktu kejadian (clientCapturedAt ?? timestampServer).
     return [...rows].sort((left, right) => {
       const diff = eventTimeMs(right) - eventTimeMs(left);
@@ -858,6 +905,38 @@ export async function listMyAttendance(input: {
       const serverDiff = right.timestampServer.getTime() - left.timestampServer.getTime();
       if (serverDiff !== 0) return serverDiff;
       return right.id.localeCompare(left.id);
+    }).map((row) => {
+      const eventTime = row.clientCapturedAt ?? row.timestampServer;
+      const rule = workPatternRuleFor(patternIndex, input.ctx.memberId, row.workDate);
+      const timezone = rule?.timezone ?? office?.timezone ?? "UTC";
+      const scheduledWorkday = rule
+        ? rule.isWorkday
+        : Boolean(office) && isScheduledWorkday(null, row.workDate.getUTCDay());
+      const lateMinutes =
+        row.type !== "CHECK_IN" || !scheduledWorkday
+          ? 0
+          : rule
+            ? evaluateAttendanceSchedule({ type: "CHECK_IN", at: eventTime, rule, timezone })
+                .lateMinutes
+            : office
+              ? Math.max(
+                  0,
+                  zonedMinutesOfDay(eventTime, timezone) -
+                    timeToMinutes(office.workStart) -
+                    (attendanceSetting?.defaultLateToleranceMinutes ?? 15),
+                )
+              : 0;
+      return {
+        ...row,
+        attendanceStatus: !scheduledWorkday
+          ? "OFF_DAY"
+          : lateMinutes > 0
+            ? "LATE"
+            : "ON_TIME",
+        lateMinutes,
+        earlyLeaveMinutes: 0,
+        workPatternId: rule?.workPatternId ?? null,
+      };
     });
   });
 }

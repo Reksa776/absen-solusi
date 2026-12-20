@@ -58,6 +58,7 @@ export default async function EditMemberPage({
         workspaceId={id}
         memberId={memberId}
         initialValues={initialValues}
+        initialPhotoUrl={member.photoUrl}
         divisions={divisions.filter((item) => item.isActive || item.id === member.divisionId)
           .map((item) => ({ id: item.id, name: item.name }))}
         positions={positions.filter((item) => item.isActive || item.id === member.positionId)

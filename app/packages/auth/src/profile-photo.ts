@@ -2,11 +2,12 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { withTenant, writeAudit, type TenantContext } from "@absensi/database";
+import { isUuid, withTenant, writeAudit, type TenantContext } from "@absensi/database";
 
 import { HttpError } from "./http.js";
 import { createInAppNotification } from "./inbox.js";
 import { assertWorkspaceReadClaim } from "./workspaces.js";
+import { highestRoleRank } from "./role-policy.js";
 
 export const MAX_PROFILE_PHOTO_BYTES = 5 * 1024 * 1024;
 export const PROFILE_PHOTO_STATUSES = ["NONE", "PENDING", "APPROVED", "REJECTED"] as const;
@@ -138,6 +139,79 @@ export async function submitProfilePhoto(input: {
     }),
   );
   return { status: "PENDING", photoUrl };
+}
+
+/** Admin mengunggah foto karyawan langsung sebagai foto terverifikasi. */
+export async function setMemberProfilePhoto(input: {
+  ctx: TenantContext;
+  workspaceId: string;
+  memberId: string;
+  photo: ProfilePhotoInput;
+  ip?: string | null;
+  userAgent?: string | null;
+}): Promise<{ status: "APPROVED"; photoUrl: string }> {
+  if (!input.ctx.permissions.includes("member.manage")) {
+    throw new HttpError(403, "FORBIDDEN", "Permission mengelola karyawan tidak mencukupi");
+  }
+  assertWorkspaceReadClaim(input.ctx, input.workspaceId);
+  if (!isUuid(input.memberId) || input.memberId === input.ctx.memberId) {
+    throw new HttpError(404, "MEMBER_NOT_FOUND", "Karyawan tidak ditemukan");
+  }
+  if (input.photo.bytes.byteLength === 0 || input.photo.bytes.byteLength > MAX_PROFILE_PHOTO_BYTES) {
+    throw new HttpError(400, "INVALID_PROFILE_PHOTO", "Foto wajib dan maksimal 5 MB");
+  }
+  const contentType = profilePhotoContentType(input.photo.bytes);
+  if (!contentType) {
+    throw new HttpError(400, "INVALID_PROFILE_PHOTO", "Foto harus JPEG, PNG, atau WebP");
+  }
+  const member = await withTenant(input.ctx, (db) =>
+    db.workspaceMember.findFirst({
+      where: { id: input.memberId },
+      include: { roles: { include: { role: { select: { key: true } } } } },
+    }),
+  );
+  if (!member) throw new HttpError(404, "MEMBER_NOT_FOUND", "Karyawan tidak ditemukan");
+  if (highestRoleRank(member.roles.map((row) => row.role.key)) >= highestRoleRank(input.ctx.roleKeys)) {
+    throw new HttpError(403, "ROLE_HIERARCHY_VIOLATION", "Akun ini tidak dapat diubah oleh admin ini");
+  }
+
+  const dir = profilePhotoDirectory();
+  await mkdir(/*turbopackIgnore: true*/ dir, { recursive: true, mode: 0o700 });
+  await writeFile(
+    /*turbopackIgnore: true*/ join(/*turbopackIgnore: true*/ dir, input.memberId),
+    input.photo.bytes,
+    { mode: 0o600 },
+  );
+  const photoUrl = `/api/workspaces/${input.ctx.tenantId}/members/${input.memberId}/photo`;
+  const now = new Date();
+  await withTenant(input.ctx, (db) =>
+    db.$transaction(async (tx) => {
+      await tx.workspaceMember.update({
+        where: { tenantId_id: { tenantId: input.ctx.tenantId, id: input.memberId } },
+        data: {
+          photoUrl,
+          photoStatus: "APPROVED",
+          photoSubmittedAt: now,
+          photoReviewedAt: now,
+          photoReviewedByMemberId: input.ctx.memberId,
+          photoRejectionReason: null,
+        },
+      });
+      await writeAudit({
+        tenantId: input.ctx.tenantId,
+        actorType: "USER",
+        actorUserId: input.ctx.userId,
+        actorMemberId: input.ctx.memberId,
+        action: "member.photo_admin_upload",
+        resourceType: "workspace_member",
+        resourceId: input.memberId,
+        metadata: { contentType, size: input.photo.bytes.byteLength },
+        ip: input.ip ?? null,
+        userAgent: input.userAgent ?? null,
+      }, tx);
+    }),
+  );
+  return { status: "APPROVED", photoUrl };
 }
 
 export async function readProfilePhoto(input: {

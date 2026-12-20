@@ -387,6 +387,7 @@ export {
   profilePhotoDirectory,
   readProfilePhoto,
   reviewProfilePhoto,
+  setMemberProfilePhoto,
   submitProfilePhoto,
   type ProfilePhotoInput,
   type ProfilePhotoStatus,

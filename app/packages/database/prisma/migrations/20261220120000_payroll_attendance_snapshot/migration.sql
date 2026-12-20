@@ -1,0 +1,4 @@
+ALTER TABLE `payroll_items`
+  ADD COLUMN `present_days` INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN `absent_days` INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN `scheduled_days` INTEGER NOT NULL DEFAULT 0;

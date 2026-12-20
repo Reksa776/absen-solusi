@@ -249,6 +249,12 @@ class _PayslipsScreenState extends State<PayslipsScreen> {
               _line('Tunjangan hadir', slip.item.attendanceAllowance),
               _line('Tunjangan transport', slip.item.transportAllowance),
               _line('Tunjangan makan', slip.item.mealAllowance),
+              if (slip.item.scheduledDays > 0)
+                _line(
+                  'Kehadiran',
+                  slip.item.presentDays,
+                  suffix: 'hari dari ${slip.item.scheduledDays}',
+                ),
               _line(
                 'Lembur (${slip.item.overtimeMinutes} menit)',
                 slip.item.overtimePay,
@@ -296,8 +302,11 @@ class _PayslipsScreenState extends State<PayslipsScreen> {
               ),
               const SizedBox(height: 10),
               Text(
+                '${slip.item.scheduledDays > 0 ? 'Tidak hadir ${slip.item.absentDays} hari • ' : ''}'
                 'Cuti ${slip.item.leaveDays} hari • izin ${slip.item.permitDays} hari • '
-                'telat ${slip.item.lateMinutes} menit (${slip.item.lateIncidents} kejadian)',
+                'telat ${slip.item.lateMinutes} menit '
+                '(${slip.item.lateIncidents} kejadian; potongan ½ upah harian/kejadian). '
+                'Tunjangan hadir, transport, dan makan dihitung dari hari hadir.',
                 style: const TextStyle(
                   fontSize: 10.5,
                   height: 1.4,
@@ -312,7 +321,7 @@ class _PayslipsScreenState extends State<PayslipsScreen> {
     );
   }
 
-  Widget _line(String label, int value) {
+  Widget _line(String label, int value, {String suffix = ''}) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
@@ -324,7 +333,7 @@ class _PayslipsScreenState extends State<PayslipsScreen> {
             ),
           ),
           Text(
-            _money(value),
+            suffix.isEmpty ? _money(value) : '$value $suffix',
             style: const TextStyle(
               fontSize: 11.5,
               fontWeight: FontWeight.w700,

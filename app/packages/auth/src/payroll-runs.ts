@@ -23,6 +23,9 @@ export type PayrollCalculationItem = {
   attendanceAllowance: number;
   transportAllowance: number;
   mealAllowance: number;
+  presentDays: number;
+  absentDays: number;
+  scheduledDays: number;
   overtimeMinutes: number;
   overtimeRate: number;
   overtimePay: number;
@@ -178,6 +181,9 @@ function toItem(row: {
   attendanceAllowance: number;
   transportAllowance: number;
   mealAllowance: number;
+  presentDays: number;
+  absentDays: number;
+  scheduledDays: number;
   overtimeMinutes: number;
   overtimeRate: number;
   overtimePay: number;
@@ -206,6 +212,9 @@ function toItem(row: {
     attendanceAllowance: row.attendanceAllowance,
     transportAllowance: row.transportAllowance,
     mealAllowance: row.mealAllowance,
+    presentDays: row.presentDays,
+    absentDays: row.absentDays,
+    scheduledDays: row.scheduledDays,
     overtimeMinutes: row.overtimeMinutes,
     overtimeRate: row.overtimeRate,
     overtimePay: row.overtimePay,
@@ -355,12 +364,14 @@ async function calculate(
       // Cuti/izin yang disetujui bukan alpha, tetapi tetap hari terjadwal.
       const scheduledDays =
         member.presentDays + member.absentDays + member.leaveDays + member.permitDays;
-      const proratedAttendance =
-        scheduledDays === 0 ? 0 : Math.round((attendanceAllowance * member.presentDays) / scheduledDays);
-      const lateDeduction = money(
-        member.lateMinutes * (setting?.lateDeductionPerMinute ?? 0) +
-          member.lateIncidents * (setting?.lateDeductionPerIncident ?? 0),
-      );
+      const attendanceRatio = scheduledDays === 0 ? 0 : member.presentDays / scheduledDays;
+      const proratedAttendance = Math.round(attendanceAllowance * attendanceRatio);
+      const proratedTransport = Math.round(transportAllowance * attendanceRatio);
+      const proratedMeal = Math.round(mealAllowance * attendanceRatio);
+      // Setiap kejadian terlambat memotong setengah upah harian.
+      // Upah harian memakai jumlah hari kerja terjadwal pada periode payroll.
+      const dailySalary = scheduledDays === 0 ? 0 : baseSalary / scheduledDays;
+      const lateDeduction = money(dailySalary * 0.5 * member.lateIncidents);
       const spLevel = warningByMember.get(member.memberId) ?? null;
       const spDeduction =
         spLevel === "SP3"
@@ -371,7 +382,7 @@ async function calculate(
               ? setting?.sp1Deduction ?? 0
               : 0;
       const grossPay = money(
-        baseSalary + proratedAttendance + transportAllowance + mealAllowance + overtimePay,
+        baseSalary + proratedAttendance + proratedTransport + proratedMeal + overtimePay,
       );
       const totalDeductions = money(lateDeduction + spDeduction);
       return {
@@ -381,8 +392,11 @@ async function calculate(
         divisionName: memberById.get(member.memberId)?.division?.name ?? null,
         baseSalary,
         attendanceAllowance: proratedAttendance,
-        transportAllowance,
-        mealAllowance,
+        transportAllowance: proratedTransport,
+        mealAllowance: proratedMeal,
+        presentDays: member.presentDays,
+        absentDays: member.absentDays,
+        scheduledDays,
         overtimeMinutes: overtime.minutes,
         overtimeRate,
         overtimePay,
@@ -504,6 +518,9 @@ export async function generatePayrollRun(input: {
             attendanceAllowance: item.attendanceAllowance,
             transportAllowance: item.transportAllowance,
             mealAllowance: item.mealAllowance,
+            presentDays: item.presentDays,
+            absentDays: item.absentDays,
+            scheduledDays: item.scheduledDays,
             overtimeMinutes: item.overtimeMinutes,
             overtimeRate: item.overtimeRate,
             overtimePay: item.overtimePay,
@@ -813,7 +830,7 @@ function csvValue(value: string | number): string {
 }
 
 export const PAYROLL_REPORT_CSV_HEADER =
-  "period,member_name,division,base_salary,attendance_allowance,transport_allowance,meal_allowance,overtime_minutes,overtime_pay,late_minutes,late_incidents,late_deduction,sp_level,sp_deduction,leave_days,permit_days,gross_pay,total_deductions,net_pay,status";
+  "period,member_name,division,present_days,absent_days,scheduled_days,base_salary,attendance_allowance,transport_allowance,meal_allowance,overtime_minutes,overtime_pay,late_minutes,late_incidents,late_deduction,sp_level,sp_deduction,leave_days,permit_days,gross_pay,total_deductions,net_pay,status";
 
 export function payrollRunToCsv(run: PayrollRunDetail): { csv: string; rowCount: number } {
   const lines = [PAYROLL_REPORT_CSV_HEADER];
@@ -823,6 +840,9 @@ export function payrollRunToCsv(run: PayrollRunDetail): { csv: string; rowCount:
         `${run.periodYear}-${String(run.periodMonth).padStart(2, "0")}`,
         item.memberName,
         item.divisionName ?? "",
+        item.presentDays,
+        item.absentDays,
+        item.scheduledDays,
         item.baseSalary,
         item.attendanceAllowance,
         item.transportAllowance,

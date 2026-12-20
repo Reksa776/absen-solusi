@@ -7,6 +7,7 @@ import {
   type Prisma,
   type TenantContext,
 } from "@absensi/database";
+import { ADMIN_ROLE_KEYS } from "@absensi/permissions";
 
 import { reverseGeocodeCoordinates } from "./geocoding.js";
 import { HttpError } from "./http.js";
@@ -758,6 +759,7 @@ export async function listWorkspaceClientVisitSchedules(input: {
   const rows = await withTenant(input.ctx, (db) =>
     db.clientVisitSchedule.findMany({
       where: {
+        member: { roles: { none: { role: { key: { in: [...ADMIN_ROLE_KEYS] } } } } },
         ...(date ? { scheduledDate: date } : {}),
         ...(from ? { scheduledDate: { gte: from } } : {}),
         ...(to ? { scheduledDate: { lte: to } } : {}),
@@ -1150,6 +1152,7 @@ export async function listWorkspaceClientVisitLogs(input: {
   const rows = await withTenant(input.ctx, (db) =>
     db.clientVisitLog.findMany({
       where: {
+        member: { roles: { none: { role: { key: { in: [...ADMIN_ROLE_KEYS] } } } } },
         ...(from || to
           ? {
               timestampServer: {
@@ -1197,6 +1200,7 @@ export async function listWorkspaceClientVisitExportRows(input: {
     Promise.all([
       db.clientVisitLog.findMany({
         where: {
+          member: { roles: { none: { role: { key: { in: [...ADMIN_ROLE_KEYS] } } } } },
           ...(from || to
             ? {
                 timestampServer: {
@@ -1352,7 +1356,10 @@ export async function getClientVisitSummary(input: {
   }
   const rows = await withTenant(input.ctx, (db) =>
     db.clientVisitSchedule.findMany({
-      where: { scheduledDate: { gte: from, lte: to } },
+      where: {
+        scheduledDate: { gte: from, lte: to },
+        member: { roles: { none: { role: { key: { in: [...ADMIN_ROLE_KEYS] } } } } },
+      },
       include: { client: { select: { id: true, name: true } }, logs: true },
       orderBy: [{ scheduledDate: "asc" }, { id: "asc" }],
     }),

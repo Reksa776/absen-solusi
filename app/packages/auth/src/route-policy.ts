@@ -488,8 +488,11 @@ export const API_ROUTE_POLICIES: Record<string, ApiRoutePolicy> = {
     permission: "correction.review",
   },
   "/api/workspaces/:id/members/:memberId/photo": {
-    kind: "permission",
-    permission: "workspace.read",
+    kind: "methods",
+    methods: {
+      GET: { kind: "permission", permission: "workspace.read" },
+      POST: { kind: "permission", permission: "member.manage" },
+    },
   },
   "/api/workspaces/:id/attendance-review": {
     kind: "permission",

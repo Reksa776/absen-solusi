@@ -5,6 +5,7 @@ import {
   type Prisma,
   type TenantContext,
 } from "@absensi/database";
+import { ADMIN_ROLE_KEYS } from "@absensi/permissions";
 
 import { csvDocument, csvRow } from "./csv.js";
 import { HttpError } from "./http.js";
@@ -197,6 +198,7 @@ function recordWhere(input: AttendanceRecordFilters): Prisma.AttendanceLogWhereI
     throw new HttpError(400, "INVALID_MEMBER", "Karyawan tidak valid");
   }
   return {
+    member: { roles: { none: { role: { key: { in: [...ADMIN_ROLE_KEYS] } } } } },
     ...(date ? { workDate: date } : {}),
     ...(from || to
       ? {
