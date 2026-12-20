@@ -123,6 +123,7 @@ const NAV_ENTRIES: readonly NavEntry[] = [
       { slug: "settings/mobile", label: "Pengaturan Mobile", permission: "member.read" },
       { slug: "settings/approvals", label: "Alur Persetujuan", permission: "member.read" },
       { slug: "settings/holidays", label: "Kalender Libur", permission: "workspace.manage" },
+      { slug: "settings/app-release", label: "Rilis Aplikasi", permission: "workspace.manage" },
       { slug: "settings/admin-accounts", label: "Akun Admin", permission: "workspace.manage" },
     ],
   },
