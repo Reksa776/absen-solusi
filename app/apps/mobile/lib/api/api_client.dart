@@ -607,7 +607,7 @@ class ApiClient {
       payload: fields,
       attachmentBytes: planBytes,
       attachmentFilename: planFilename,
-      attachmentContentType: _imageContentType(planFilename),
+      attachmentContentType: _imageContentType(planFilename).toString(),
       send: () async {
         if (planBytes == null) {
           final response = await _client.post(
@@ -680,7 +680,7 @@ class ApiClient {
       payload: fields,
       attachmentBytes: planBytes,
       attachmentFilename: planFilename,
-      attachmentContentType: _imageContentType(planFilename),
+      attachmentContentType: _imageContentType(planFilename).toString(),
       send: () async {
         http.Response response;
         if (planBytes == null) {
@@ -964,7 +964,6 @@ class ApiClient {
               : const [],
           planBytes: bytes,
           planFilename: entry.attachmentFilename ?? 'rencana.jpg',
-          idempotencyKey: entry.idempotencyKey,
           idempotencyKey: entry.idempotencyKey,
         );
         return;

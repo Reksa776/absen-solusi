@@ -1,4 +1,8 @@
+import 'dart:async';
+
 import 'package:geolocator/geolocator.dart';
+
+import '../core/app_config.dart';
 
 class GpsReading {
   const GpsReading({
@@ -38,6 +42,9 @@ class LocationUnavailableException implements Exception {
 }
 
 class LocationService {
+  static const _fixTimeout = Duration(seconds: 20);
+  static const _sampleTimeout = Duration(seconds: 20);
+
   Future<GpsReading> current() async {
     if (!await Geolocator.isLocationServiceEnabled()) {
       throw const LocationUnavailableException(
@@ -65,18 +72,57 @@ class LocationService {
     final position = await Geolocator.getCurrentPosition(
       locationSettings: const LocationSettings(
         accuracy: LocationAccuracy.high,
-        timeLimit: Duration(seconds: 20),
+        timeLimit: _fixTimeout,
       ),
     );
-    return GpsReading(
-      latitude: position.latitude,
-      longitude: position.longitude,
-      accuracyMeters: position.accuracy,
-      // Geolocator mengekspos flag mock dari provider Android/iOS. Server tetap
-      // memeriksa ulang dan menolak flag true; ini bukan satu-satunya kontrol.
-      isMocked: position.isMocked,
-    );
+    var best = _reading(position);
+    if (best.accuracyMeters <= AppConfig.accuracyThresholdMeters) return best;
+
+    // A single Android location fix can be a stale/coarse network result. Keep
+    // listening briefly and use the most precise fix available before blocking
+    // attendance; the server still enforces the same 100 m accuracy limit.
+    final result = Completer<GpsReading>();
+    StreamSubscription<Position>? subscription;
+    final timeout = Timer(_sampleTimeout, () {
+      if (!result.isCompleted) result.complete(best);
+    });
+    try {
+      subscription =
+          Geolocator.getPositionStream(
+            locationSettings: const LocationSettings(
+              accuracy: LocationAccuracy.high,
+              distanceFilter: 0,
+            ),
+          ).listen(
+            (sample) {
+              final reading = _reading(sample);
+              if (reading.accuracyMeters < best.accuracyMeters) best = reading;
+              if (best.accuracyMeters <= AppConfig.accuracyThresholdMeters &&
+                  !result.isCompleted) {
+                result.complete(best);
+              }
+            },
+            onError: (_) {
+              if (!result.isCompleted) result.complete(best);
+            },
+            onDone: () {
+              if (!result.isCompleted) result.complete(best);
+            },
+          );
+      return await result.future;
+    } finally {
+      timeout.cancel();
+      await subscription?.cancel();
+    }
   }
+
+  GpsReading _reading(Position position) => GpsReading(
+    latitude: position.latitude,
+    longitude: position.longitude,
+    accuracyMeters: position.accuracy,
+    // Server still checks and rejects mock location reports.
+    isMocked: position.isMocked,
+  );
 
   /// Membuka pengaturan lokasi (GPS mati) atau pengaturan aplikasi (izin
   /// ditolak permanen) agar karyawan dapat memperbaiki sendiri.

@@ -559,7 +559,7 @@ class _BrandBar extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Text(
-                'Solusi Sejalan',
+                'mengGawe',
                 style: TextStyle(
                   fontSize: 28,
                   fontWeight: FontWeight.w800,

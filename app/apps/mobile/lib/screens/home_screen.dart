@@ -114,7 +114,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int _failedSubmissions = 0;
   int _pendingVisits = 0;
   int _failedVisits = 0;
-  String? _failedOfflineReason;
   String? _offlineQueueError;
   List<OfflineAttendanceEntry> _pendingEntries = const [];
   bool _syncingOffline = false;
@@ -160,13 +159,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // antrean tanpa aksi user, dan indikator jalur ikut diperbarui.
     _offlineRetry = Timer.periodic(const Duration(seconds: 15), (_) {
       if (!mounted) return;
-      final connection = widget.auth.api.connection;
-      if (connection != null) unawaited(connection.refresh());
-      if (_hasOfflineItems && !_syncingOffline) {
-        unawaited(_syncOffline(showMessage: false));
-      }
-      unawaited(widget.auth.syncOfflineClientVisits());
-      unawaited(widget.auth.syncOfflineSubmissions());
+      unawaited(_retryOfflineSync());
     });
     unawaited(
       PushRegistrar.register(
@@ -203,19 +196,33 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       await _syncOffline(showMessage: false);
     }
     if (mounted && !_submitting) await _load(silent: true);
-    unawaited(widget.auth.syncOfflineClientVisits());
-    unawaited(widget.auth.syncOfflineSubmissions());
+  }
+
+  Future<void> _retryOfflineSync() async {
+    // Probe/fail over first so queued writes use the recovered endpoint rather
+    // than racing the connection check and retrying against a dead server.
+    await widget.auth.api.connection?.refresh();
+    if (!mounted) return;
+    await _refreshOffline();
+    if (_hasOfflineItems && !_syncingOffline) {
+      await _syncOffline(showMessage: false);
+    }
   }
 
   void _onConnectionChanged() {
     if (!mounted) return;
     setState(() {});
     final connection = widget.auth.api.connection;
+    final hasFailedItems =
+        _failedOffline > 0 || _failedSubmissions > 0 || _failedVisits > 0;
     if (connection != null &&
         !connection.isOffline &&
-        _hasOfflineItems &&
+        (_hasOfflineItems || hasFailedItems) &&
         !_syncingOffline) {
-      unawaited(_syncOffline(showMessage: false));
+      // A queued item may have been marked failed by the previous endpoint
+      // (for example, the local replica). Retry it once when routing switches
+      // to a recovered endpoint, preserving its idempotency key.
+      unawaited(_syncOffline(retryFailed: true, showMessage: false));
     }
   }
 
@@ -760,7 +767,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       setState(() => _workPlan = plan);
     } on ApiException catch (error) {
       if (!mounted) return;
-      if (error.code == 'SAVED_OFFLINE') await _refreshOffline();
+      if (error.code == 'SAVED_OFFLINE') {
+        await _refreshOffline();
+        if (!mounted) return;
+      }
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(messageForApiError(error))));
     } catch (_) {
@@ -809,7 +819,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _pendingOffline = pending.length;
         _pendingEntries = pending;
         _failedOffline = failed.length;
-        _failedOfflineReason = failed.isEmpty ? null : failed.last.lastError;
       }
       if (loadedSubmissions != null) {
         _pendingSubmissions = loadedSubmissions

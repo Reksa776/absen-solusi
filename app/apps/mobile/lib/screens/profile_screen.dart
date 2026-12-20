@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../api/api_client.dart';
 import '../core/time_zone.dart';
@@ -69,6 +70,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   String? _failedReason;
   bool _loading = true;
   bool _checking = false;
+  bool _openingDownload = false;
   bool _syncing = false;
   bool _savingReminder = false;
   bool _refreshingDevice = false;
@@ -323,6 +325,29 @@ class _ProfileScreenState extends State<ProfileScreen> {
       );
     } finally {
       if (mounted) setState(() => _checking = false);
+    }
+  }
+
+  Future<void> _downloadLatestApk() async {
+    if (_openingDownload) return;
+    setState(() => _openingDownload = true);
+    try {
+      final latest = await _updates.latest();
+      final uri = _updates.downloadUri(latest);
+      if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+        throw const AppUpdateException('Tautan unduhan tidak dapat dibuka.');
+      }
+    } on AppUpdateException catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error.message)));
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Tautan unduhan tidak dapat dibuka.')),
+      );
+    } finally {
+      if (mounted) setState(() => _openingDownload = false);
     }
   }
 
@@ -1596,6 +1621,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     )
                   : const Icon(Icons.refresh, size: 16),
               label: Text(_checking ? 'Memeriksa…' : 'Cek Pembaruan'),
+            ),
+          ),
+          const SizedBox(height: 4),
+          SizedBox(
+            width: double.infinity,
+            child: TextButton.icon(
+              key: const Key('profile-download-latest'),
+              onPressed: _openingDownload ? null : _downloadLatestApk,
+              icon: _openingDownload
+                  ? const SizedBox.square(
+                      dimension: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.download, size: 16),
+              label: Text(
+                _openingDownload ? 'Menyiapkan tautan…' : 'Unduh APK terbaru',
+              ),
             ),
           ),
         ],

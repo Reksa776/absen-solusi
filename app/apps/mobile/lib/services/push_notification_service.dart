@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import '../api/api_client.dart';
+import 'app_update_service.dart';
 import 'live_sync.dart';
 
 /// Channel Android high-priority untuk notifikasi hasil approve/reject.
@@ -79,8 +80,7 @@ class FirebasePushMessagingGateway implements PushMessagingGateway {
 
   static PushMessagePayload _payload(RemoteMessage message) {
     final data = Map<String, dynamic>.from(message.data);
-    final title =
-        message.notification?.title ?? data['title'] as String? ?? '';
+    final title = message.notification?.title ?? data['title'] as String? ?? '';
     final body = message.notification?.body ?? data['body'] as String? ?? '';
     return PushMessagePayload(title: title, body: body, data: data);
   }
@@ -136,7 +136,6 @@ class FirebasePushMessagingGateway implements PushMessagingGateway {
   @override
   Stream<PushMessagePayload> get onMessageOpenedApp =>
       FirebaseMessaging.onMessageOpenedApp.map(_payload);
-
 }
 
 /// Notifikasi lokal heads-up saat pesan tiba di foreground (FCM tidak
@@ -428,6 +427,16 @@ class PushNotificationService implements PushSessionSync {
       title: title.isEmpty ? 'Pengajuan diperbarui' : title,
       body: body,
       data: message.data,
+    );
+  }
+
+  /// Notifikasi lokal saat pemeriksaan aplikasi menemukan rilis baru.
+  Future<void> showUpdateAvailable(AppVersionInfo info) async {
+    await _presenter.show(
+      title: 'Pembaruan mengGawe tersedia',
+      body:
+          'Versi ${info.latestVersion} (build ${info.buildNumber}) siap diunduh. Buka aplikasi untuk memasangnya.',
+      data: const {'type': 'app_update'},
     );
   }
 

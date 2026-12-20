@@ -8,6 +8,7 @@ import 'screens/login_screen.dart';
 import 'screens/workspace_picker_screen.dart';
 import 'services/app_update_service.dart';
 import 'services/auth_service.dart';
+import 'services/push_notification_service.dart';
 import 'theme/ambient_waves.dart';
 import 'theme/app_theme.dart';
 import 'widgets/update_dialog.dart';
@@ -17,11 +18,13 @@ class AbsensiApp extends StatefulWidget {
     super.key,
     required this.auth,
     this.updateService,
+    this.notificationService,
     this.checkForUpdates = true,
   });
 
   final AuthService auth;
   final AppUpdateService? updateService;
+  final PushNotificationService? notificationService;
   final bool checkForUpdates;
 
   @override
@@ -74,12 +77,13 @@ class _AbsensiAppState extends State<AbsensiApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return MaterialApp(
       navigatorKey: rootNavigatorKey,
-      title: 'Solusi Sejalan',
+      title: 'mengGawe',
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(),
       builder: _withAppBackdrop,
       home: _AppUpdateGate(
         service: _updates,
+        notificationService: widget.notificationService,
         enabled: widget.checkForUpdates,
         child: AnimatedBuilder(
           animation: widget.auth,
@@ -117,11 +121,13 @@ class _AbsensiAppState extends State<AbsensiApp> with WidgetsBindingObserver {
 class _AppUpdateGate extends StatefulWidget {
   const _AppUpdateGate({
     required this.service,
+    required this.notificationService,
     required this.enabled,
     required this.child,
   });
 
   final AppUpdateService service;
+  final PushNotificationService? notificationService;
   final bool enabled;
   final Widget child;
 
@@ -134,6 +140,7 @@ class _AppUpdateGateState extends State<_AppUpdateGate>
   bool _showing = false;
   DateTime? _lastCheck;
   int? _lastStaleBuildShown;
+  int? _lastUpdateNotificationBuild;
 
   @override
   void initState() {
@@ -167,6 +174,14 @@ class _AppUpdateGateState extends State<_AppUpdateGate>
     try {
       final result = await widget.service.checkForUpdate();
       if (result == null || !mounted) return;
+      if (!result.staleArtifact &&
+          _lastUpdateNotificationBuild != result.info.buildNumber) {
+        _lastUpdateNotificationBuild = result.info.buildNumber;
+        unawaited(
+          widget.notificationService?.showUpdateAvailable(result.info) ??
+              Future<void>.value(),
+        );
+      }
       if (result.staleArtifact) {
         // Dialog stale hanya menampilkan informasi sekali per sesi; tidak
         // memicu unduh/install dan tidak mengulang otomatis setiap resume.
@@ -198,7 +213,7 @@ class ConfigurationErrorApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Solusi Sejalan',
+      title: 'mengGawe',
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(),
       builder: _withAppBackdrop,
@@ -267,7 +282,7 @@ Widget _withAppBackdrop(BuildContext context, Widget? child) {
     children: [
       const ColoredBox(color: AppColors.canvas),
       const AmbientWaves(),
-      if (child != null) child,
+      ?child,
     ],
   );
 }

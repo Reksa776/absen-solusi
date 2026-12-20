@@ -91,7 +91,16 @@ export function AppReleaseManager({
         error?: { message?: string };
       };
       if (!response.ok) {
-        setError(body.error?.message ?? "Unggahan APK gagal.");
+        const serverMessage = body.error?.message;
+        if (serverMessage) {
+          setError(serverMessage);
+        } else if (response.status === 413) {
+          setError(
+            "Server menolak ukuran APK. Naikkan batas unggahan Nginx (client_max_body_size) menjadi minimal 300m lalu reload Nginx.",
+          );
+        } else {
+          setError(`Unggahan APK gagal (HTTP ${response.status}). Coba lagi.`);
+        }
         return;
       }
       setNotice(

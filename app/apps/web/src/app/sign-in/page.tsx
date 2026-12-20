@@ -4,12 +4,14 @@ import { redirect } from "next/navigation";
 
 import { SignInForm } from "./sign-in-form";
 import { BrandMark } from "@/components/brand-mark";
+import { apkInfo } from "@/lib/mobile-release";
 
 export const dynamic = "force-dynamic";
 
 export default async function SignInPage() {
   const token = (await cookies()).get(sessionCookieName())?.value;
   if (token && (await validateSession(token))) redirect("/");
+  const hasAndroidRelease = apkInfo() !== null;
 
   return (
     <main className="auth-shell">
@@ -29,6 +31,16 @@ export default async function SignInPage() {
             Akses web khusus Admin/HR. Karyawan melakukan absensi melalui aplikasi
             Android.
           </p>
+          {hasAndroidRelease ? (
+            <a
+              className="btn btn--secondary btn--block"
+              href="/api/mobile/apk/latest"
+              download
+              style={{ marginTop: "0.75rem" }}
+            >
+              Unduh aplikasi Android terbaru
+            </a>
+          ) : null}
         </div>
       </section>
     </main>

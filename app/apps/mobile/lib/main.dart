@@ -24,6 +24,7 @@ Future<void> main() async {
   runApp(
     AbsensiApp(
       auth: AuthService(api: api, pushSync: push),
+      notificationService: push,
     ),
   );
 }
