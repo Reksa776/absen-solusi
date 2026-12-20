@@ -60,6 +60,33 @@ export function AppReleaseManager({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [linkCopied, setLinkCopied] = useState(false);
+
+  async function copyDownloadLink() {
+    const url = new URL("/api/mobile/apk/latest", window.location.origin).toString();
+    setError(null);
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+      } else {
+        const input = document.createElement("textarea");
+        input.value = url;
+        input.setAttribute("readonly", "");
+        input.style.position = "fixed";
+        input.style.opacity = "0";
+        document.body.appendChild(input);
+        input.select();
+        const copied = document.execCommand("copy");
+        input.remove();
+        if (!copied) throw new Error("clipboard unavailable");
+      }
+      setLinkCopied(true);
+      setNotice("Link download APK terbaru berhasil disalin.");
+      window.setTimeout(() => setLinkCopied(false), 2200);
+    } catch {
+      setError("Link tidak dapat disalin. Buka Unduh APK lalu salin alamatnya dari browser.");
+    }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -169,9 +196,18 @@ export function AppReleaseManager({
                 <th>Unduhan</th>
                 <td>
                   {apk ? (
-                    <a className="btn btn--sm" href="/api/mobile/apk/latest">
-                      Unduh APK
-                    </a>
+                    <div className="btn-row">
+                      <a className="btn btn--sm" href="/api/mobile/apk/latest">
+                        Unduh APK
+                      </a>
+                      <button
+                        type="button"
+                        className="btn btn--secondary btn--sm"
+                        onClick={copyDownloadLink}
+                      >
+                        {linkCopied ? "Link disalin" : "Salin link download"}
+                      </button>
+                    </div>
                   ) : (
                     "—"
                   )}
