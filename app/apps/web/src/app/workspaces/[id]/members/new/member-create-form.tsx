@@ -79,6 +79,7 @@ export function MemberCreateForm({
   const [form, setForm] = useState<FormValues>(() => ({ ...INITIAL, ...initialValues }));
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState(initialPhotoUrl ?? null);
+  const [leaderPickerValue, setLeaderPickerValue] = useState("");
   const editing = Boolean(memberId);
   const [sameAddress, setSameAddress] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -386,27 +387,42 @@ export function MemberCreateForm({
             <fieldset className="field" style={{ border: 0, padding: 0, margin: 0 }}>
               <legend>Atasan yang memantau</legend>
               <small className="field-hint">Pilih satu atau beberapa atasan langsung.</small>
-              <div style={{ display: "grid", gap: "0.5rem", marginTop: "0.5rem" }}>
-                {leaders.map((leader) => {
-                  const selected = (form.leaderMemberIds ?? "").split(",").includes(leader.id);
+              <select
+                aria-label="Tambah atasan pemantau"
+                value={leaderPickerValue}
+                disabled={busy || leaders.length === 0}
+                onChange={(event) => {
+                  const id = event.target.value;
+                  if (id) {
+                    const current = new Set((form.leaderMemberIds ?? "").split(",").filter(Boolean));
+                    current.add(id);
+                    set("leaderMemberIds", [...current].join(","));
+                  }
+                  setLeaderPickerValue("");
+                }}
+              >
+                <option value="">{leaders.length ? "Pilih atasan untuk ditambahkan" : "Belum ada karyawan aktif lain"}</option>
+                {leaders
+                  .filter((leader) => !(form.leaderMemberIds ?? "").split(",").includes(leader.id))
+                  .map((leader) => <option key={leader.id} value={leader.id}>{leader.name}</option>)}
+              </select>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", marginTop: "0.6rem" }}>
+                {(form.leaderMemberIds ?? "").split(",").filter(Boolean).map((id) => {
+                  const leader = leaders.find((item) => item.id === id);
+                  if (!leader) return null;
                   return (
-                    <label key={leader.id} style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
-                      <input
-                        type="checkbox"
-                        checked={selected}
-                        disabled={busy}
-                        onChange={(event) => {
-                          const current = new Set((form.leaderMemberIds ?? "").split(",").filter(Boolean));
-                          if (event.target.checked) current.add(leader.id);
-                          else current.delete(leader.id);
-                          set("leaderMemberIds", [...current].join(","));
-                        }}
-                      />
+                    <span key={id} style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem", border: "1px solid var(--line, #dce4e1)", borderRadius: 999, padding: "0.3rem 0.55rem" }}>
                       {leader.name}
-                    </label>
+                      <button
+                        type="button"
+                        aria-label={`Hapus ${leader.name} dari daftar atasan`}
+                        disabled={busy}
+                        onClick={() => set("leaderMemberIds", (form.leaderMemberIds ?? "").split(",").filter((item) => item && item !== id).join(","))}
+                        style={{ border: 0, background: "transparent", cursor: "pointer", padding: 0, lineHeight: 1 }}
+                      >×</button>
+                    </span>
                   );
                 })}
-                {leaders.length === 0 ? <span className="field-hint">Belum ada karyawan aktif lain untuk dipilih.</span> : null}
               </div>
             </fieldset>
           ) : null}
