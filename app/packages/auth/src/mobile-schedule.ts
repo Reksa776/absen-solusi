@@ -67,7 +67,7 @@ function dayString(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
-/** Jadwal mingguan Pola Kerja aktif + hari libur tahun berjalan untuk mobile. */
+/** Jadwal mingguan Pola Kerja aktif + hari libur sekitar tahun berjalan. */
 export async function getMobileSchedule(input: {
   ctx: TenantContext;
   year?: number | undefined;
@@ -87,8 +87,8 @@ export async function getMobileSchedule(input: {
       db.workspaceHoliday.findMany({
         where: {
           date: {
-            gte: new Date(Date.UTC(year, 0, 1)),
-            lt: new Date(Date.UTC(year + 1, 0, 1)),
+            gte: new Date(Date.UTC(year - 1, 0, 1)),
+            lt: new Date(Date.UTC(year + 2, 0, 1)),
           },
         },
         orderBy: [{ date: "asc" }, { id: "asc" }],

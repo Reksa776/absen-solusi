@@ -456,8 +456,12 @@ class _ScheduleTabState extends State<ScheduleTab> {
                                     : workday
                                     ? 'Hari Kerja'
                                     : 'Libur Rutin',
-                                background: AppColors.surface,
-                                foreground: AppColors.teal,
+                                background: holiday
+                                    ? AppColors.dangerSoft
+                                    : AppColors.surface,
+                                foreground: holiday
+                                    ? AppColors.danger
+                                    : AppColors.teal,
                               ),
                             ],
                           ),
@@ -595,6 +599,7 @@ class _ScheduleTabState extends State<ScheduleTab> {
   Widget _upcomingDay(WorkSchedule schedule, DateTime date) {
     final day = schedule.dayFor(date);
     final holiday = schedule.holidayOn(date);
+    final holidayColor = holiday != null;
     final isWorkday = day?.isWorkday ?? false;
     final isToday = DateUtils.isSameDay(date, _today);
     final workday = isWorkday && holiday == null;
@@ -607,10 +612,18 @@ class _ScheduleTabState extends State<ScheduleTab> {
             width: 42,
             padding: const EdgeInsets.symmetric(vertical: 6),
             decoration: BoxDecoration(
-              color: isToday ? AppColors.greenSoft : AppColors.tableHead,
+              color: holidayColor
+                  ? AppColors.dangerSoft
+                  : isToday
+                  ? AppColors.greenSoft
+                  : AppColors.tableHead,
               borderRadius: BorderRadius.circular(9),
               border: Border.all(
-                color: isToday ? AppColors.greenLine : AppColors.line,
+                color: holidayColor
+                    ? AppColors.danger
+                    : isToday
+                    ? AppColors.greenLine
+                    : AppColors.line,
               ),
             ),
             child: Column(
@@ -620,7 +633,11 @@ class _ScheduleTabState extends State<ScheduleTab> {
                   style: TextStyle(
                     fontSize: 9,
                     fontWeight: FontWeight.w600,
-                    color: isToday ? AppColors.greenDark : AppColors.muted,
+                    color: holidayColor
+                        ? AppColors.danger
+                        : isToday
+                        ? AppColors.greenDark
+                        : AppColors.muted,
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -630,7 +647,11 @@ class _ScheduleTabState extends State<ScheduleTab> {
                     fontSize: 15,
                     height: 1,
                     fontWeight: FontWeight.w800,
-                    color: isToday ? AppColors.greenDark : AppColors.ink,
+                    color: holidayColor
+                        ? AppColors.danger
+                        : isToday
+                        ? AppColors.greenDark
+                        : AppColors.ink,
                     fontFeatures: tabularFigures,
                   ),
                 ),
@@ -646,10 +667,10 @@ class _ScheduleTabState extends State<ScheduleTab> {
                   holiday?.name ?? day?.label ?? 'Hari',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w700,
-                    color: AppColors.ink,
+                    color: holidayColor ? AppColors.danger : AppColors.ink,
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -662,9 +683,9 @@ class _ScheduleTabState extends State<ScheduleTab> {
                       : 'Libur rutin',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 10.5,
-                    color: AppColors.muted,
+                    color: holidayColor ? AppColors.danger : AppColors.muted,
                     fontFeatures: tabularFigures,
                   ),
                 ),
@@ -681,7 +702,11 @@ class _ScheduleTabState extends State<ScheduleTab> {
             style: TextStyle(
               fontSize: 10,
               fontWeight: FontWeight.w700,
-              color: workday ? AppColors.greenDark : AppColors.muted,
+              color: holidayColor
+                  ? AppColors.danger
+                  : workday
+                  ? AppColors.greenDark
+                  : AppColors.muted,
             ),
           ),
         ],

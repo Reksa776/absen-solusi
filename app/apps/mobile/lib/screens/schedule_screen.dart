@@ -341,9 +341,9 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
             width: 44,
             padding: const EdgeInsets.symmetric(vertical: 6),
             decoration: BoxDecoration(
-              color: AppColors.greenSoft,
+              color: AppColors.dangerSoft,
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: AppColors.greenLine),
+              border: Border.all(color: AppColors.danger),
             ),
             child: Column(
               children: [
@@ -353,7 +353,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                     fontSize: 15,
                     fontWeight: FontWeight.w800,
                     height: 1,
-                    color: AppColors.greenDark,
+                    color: AppColors.danger,
                     fontFeatures: tabularFigures,
                   ),
                 ),
@@ -364,7 +364,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                     fontSize: 8.5,
                     fontWeight: FontWeight.w700,
                     letterSpacing: 0.4,
-                    color: AppColors.greenDark,
+                    color: AppColors.danger,
                   ),
                 ),
               ],
@@ -377,10 +377,10 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
               children: [
                 Text(
                   holiday.name,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w700,
-                    color: AppColors.ink,
+                    color: AppColors.danger,
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -398,13 +398,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
           ),
           _badge(
             holiday.typeLabel,
-            holiday.isNational
-                ? (
-                    AppColors.greenSoft,
-                    AppColors.greenLine,
-                    AppColors.greenDark,
-                  )
-                : (AppColors.tableHead, AppColors.line, AppColors.muted),
+            (AppColors.dangerSoft, AppColors.danger, AppColors.danger),
           ),
         ],
       ),
