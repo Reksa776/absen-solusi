@@ -654,6 +654,22 @@ class ApiClient {
         : null;
   }
 
+  /// Target hari ini dari bawahan langsung yang ditetapkan admin.
+  Future<LeaderWorkPlans> leaderWorkPlans({DateTime? date}) async {
+    final uri = Uri.parse('$baseUrl/api/mobile/work-plans/team')
+        .replace(queryParameters: date == null ? null : {'date': _dateOnly(date)});
+    final body = _decodeObject(
+      await _get(uri, headers: await _authHeaders()),
+    );
+    final rawPlans = body['workPlans'];
+    return LeaderWorkPlans(
+      teamSize: body['teamSize'] as int? ?? 0,
+      workPlans: rawPlans is List
+          ? rawPlans.whereType<Map<String, dynamic>>().map(WorkPlan.fromJson).toList(growable: false)
+          : const [],
+    );
+  }
+
   Future<WorkPlan> saveWorkPlan({
     required String workMode,
     required List<String> items,

@@ -280,6 +280,7 @@ export {
   addWorkPlanItem,
   deleteWorkPlanItem,
   getTodayWorkPlan,
+  listLeaderWorkPlans,
   listWorkspaceWorkPlans,
   parseAttendanceWorkMode,
   parseRemoteWorkMode,
@@ -400,6 +401,7 @@ export {
   type OutOfTownAttendanceSummary,
 } from "./attendance-review.js";
 export {
+  assignMemberLeader,
   assignMemberOrganization,
   createDivision,
   createPosition,

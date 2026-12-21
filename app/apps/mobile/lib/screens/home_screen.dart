@@ -141,6 +141,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Uint8List? _planAttachmentBytes;
   String _planAttachmentName = 'rencana.jpg';
   WorkPlan? _workPlan;
+  List<WorkPlan> _leaderWorkPlans = const [];
+  int _leaderTeamSize = 0;
   String? _busyWorkPlanItemId;
   GpsReading? _gps;
   bool _loading = true;
@@ -271,6 +273,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         if (mounted) setState(() => _schedule = schedule);
       } catch (_) {
         // Kartu header tetap bisa dipakai; jadwal tampil kosong bila gagal.
+      }
+      try {
+        final teamPlans = await widget.auth.api.leaderWorkPlans(
+          date: DateTime.now(),
+        );
+        if (mounted) {
+          setState(() {
+            _leaderWorkPlans = teamPlans.workPlans;
+            _leaderTeamSize = teamPlans.teamSize;
+          });
+        }
+      } catch (_) {
+        // Kegagalan monitoring tidak mengganggu presensi pribadi.
       }
       try {
         final device = await widget.auth.api.myDevice();
@@ -1340,6 +1355,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                         plan: _workPlan!,
                                         busyItemId: _busyWorkPlanItemId,
                                         onToggle: _toggleWorkPlanItem,
+                                      ),
+                                    ],
+                                    if (_leaderTeamSize > 0) ...[
+                                      const SizedBox(height: 10),
+                                      LeaderWorkPlansCard(
+                                        teamSize: _leaderTeamSize,
+                                        plans: _leaderWorkPlans,
                                       ),
                                     ],
                                     if (_activeWarnings.isNotEmpty) ...[

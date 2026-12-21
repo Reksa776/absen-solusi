@@ -357,6 +357,30 @@ export async function getTodayWorkPlan(input: {
   return row ? toSummary(row) : null;
 }
 
+/** Target hari ini milik bawahan langsung yang ditetapkan admin. */
+export async function listLeaderWorkPlans(input: {
+  ctx: TenantContext;
+  date?: string | undefined;
+  now?: Date;
+}): Promise<{ teamSize: number; workPlans: WorkPlanSummary[] }> {
+  const date = input.date
+    ? parseReportDay(input.date, "date")
+    : startOfUtcDay(input.now ?? new Date());
+  return withTenant(input.ctx, async (db) => {
+    const reports = await db.workspaceMember.findMany({
+      where: { leaderMemberId: input.ctx.memberId, status: "ACTIVE" },
+      select: { id: true },
+    });
+    if (!reports.length) return { teamSize: 0, workPlans: [] };
+    const rows = await db.workPlan.findMany({
+      where: { memberId: { in: reports.map((member) => member.id) }, date },
+      include: WORK_PLAN_INCLUDE,
+      orderBy: [{ memberId: "asc" }, { createdAt: "asc" }],
+    });
+    return { teamSize: reports.length, workPlans: rows.map(toSummary) };
+  });
+}
+
 export async function saveWorkPlan(input: {
   ctx: TenantContext;
   body: Record<string, unknown>;
@@ -593,7 +617,9 @@ export async function updateWorkPlanItem(input: {
   const saved = await withTenant(input.ctx, (db) =>
     db.$transaction(async (tx) => {
       const owned = await loadOwnedItem(input.ctx, input.itemId);
-      await assertPlanOpen(tx, owned.plan);
+      // Checklist target tetap boleh diselesaikan setelah checkout. Mengubah
+      // judul tetap dikunci karena itu mengubah isi rencana kerja.
+      if (title !== undefined) await assertPlanOpen(tx, owned.plan);
       await tx.workPlanItem.update({
         where: { id: owned.item.id },
         data: {

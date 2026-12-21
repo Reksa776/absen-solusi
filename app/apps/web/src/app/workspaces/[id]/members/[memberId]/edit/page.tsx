@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
-import { getMemberEmployee, HttpError, listDivisions, listOffices, listPositions } from "@absensi/auth";
+import { getMemberEmployee, HttpError, listDivisions, listOffices, listPositions, listWorkspaceMembers } from "@absensi/auth";
 
 import { requirePagePermission } from "@/lib/page-auth";
 import { MemberCreateForm } from "../../new/member-create-form";
@@ -21,10 +21,11 @@ export default async function EditMemberPage({
     throw error;
   });
   const canAssignOffice = ctx.permissions.includes("office.manage");
-  const [divisions, positions, offices] = await Promise.all([
+  const [divisions, positions, offices, memberRows] = await Promise.all([
     listDivisions({ ctx, workspaceId: id }),
     listPositions({ ctx, workspaceId: id }),
     canAssignOffice ? listOffices({ ctx, workspaceId: id }) : Promise.resolve([]),
+    listWorkspaceMembers({ ctx, workspaceId: id, limit: 100 }),
   ]);
   const profile = member.employeeProfile;
   const initialValues: Record<string, string> = {};
@@ -42,6 +43,7 @@ export default async function EditMemberPage({
     divisionId: member.divisionId ?? "",
     positionId: member.positionId ?? "",
     officeId: member.officeLocationId ?? "",
+    leaderMemberId: member.leaderMemberId ?? "",
   });
 
   return (
@@ -65,6 +67,9 @@ export default async function EditMemberPage({
           .map((item) => ({ id: item.id, name: item.name, divisionId: item.divisionId, divisionName: item.divisionName }))}
         offices={offices.filter((item) => item.isActive || item.id === member.officeLocationId)
           .map((item) => ({ id: item.id, name: item.name }))}
+        leaders={memberRows.members
+          .filter((item) => item.status === "ACTIVE" && item.id !== memberId)
+          .map((item) => ({ id: item.id, name: item.user.name }))}
         canManageOrganization
         canAssignOffice={canAssignOffice}
       />

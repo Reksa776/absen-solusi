@@ -699,6 +699,54 @@ export async function assignMemberOrganization(input: {
   );
 }
 
+/** Admin menetapkan atasan langsung dalam tenant yang sama. */
+export async function assignMemberLeader(input: {
+  ctx: TenantContext;
+  workspaceId: string;
+  memberId: string;
+  leaderMemberId: string | null;
+  ip?: string | null;
+  userAgent?: string | null;
+}): Promise<{ memberId: string; leaderMemberId: string | null }> {
+  assertManage(input.ctx);
+  assertWorkspaceReadClaim(input.ctx, input.workspaceId);
+  if (!isUuid(input.memberId) || (input.leaderMemberId && !isUuid(input.leaderMemberId))) {
+    throw new HttpError(400, "INVALID_MEMBER", "Karyawan atau atasan tidak valid");
+  }
+  if (input.memberId === input.leaderMemberId) {
+    throw new HttpError(400, "INVALID_LEADER", "Karyawan tidak dapat menjadi atasannya sendiri");
+  }
+  return withTenant(input.ctx, async (db) => db.$transaction(async (tx) => {
+    const member = await tx.workspaceMember.findFirst({
+      where: { id: input.memberId }, select: { id: true },
+    });
+    if (!member) throw new HttpError(404, "MEMBER_NOT_FOUND", "Karyawan tidak ditemukan");
+    if (input.leaderMemberId) {
+      const leader = await tx.workspaceMember.findFirst({
+        where: { id: input.leaderMemberId, status: "ACTIVE" }, select: { id: true },
+      });
+      if (!leader) throw new HttpError(404, "LEADER_NOT_FOUND", "Atasan aktif tidak ditemukan");
+    }
+    await tx.workspaceMember.update({
+      where: { tenantId_id: { tenantId: input.ctx.tenantId, id: member.id } },
+      data: { leaderMemberId: input.leaderMemberId },
+    });
+    await writeAudit({
+      tenantId: input.ctx.tenantId,
+      actorType: "USER",
+      actorUserId: input.ctx.userId,
+      actorMemberId: input.ctx.memberId,
+      action: "organization.member_leader_assign",
+      resourceType: "member",
+      resourceId: member.id,
+      metadata: { leaderMemberId: input.leaderMemberId },
+      ip: input.ip ?? null,
+      userAgent: input.userAgent ?? null,
+    }, tx);
+    return { memberId: member.id, leaderMemberId: input.leaderMemberId };
+  }));
+}
+
 export async function getMyOrganization(input: {
   ctx: TenantContext;
 }): Promise<MemberOrganizationSummary> {

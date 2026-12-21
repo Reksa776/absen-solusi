@@ -35,6 +35,7 @@ class WorkPlan {
     required this.date,
     required this.items,
     this.memberId,
+    this.memberName,
     this.attendanceId,
     this.requestId,
     this.locationNote,
@@ -49,6 +50,7 @@ class WorkPlan {
   final DateTime date;
   final List<WorkPlanItem> items;
   final String? memberId;
+  final String? memberName;
   final String? attendanceId;
   final String? requestId;
   final String? locationNote;
@@ -79,6 +81,7 @@ class WorkPlan {
                 .toList(growable: false)
           : const [],
       memberId: json['memberId'] as String?,
+      memberName: json['memberName'] as String?,
       attendanceId: json['attendanceId'] as String?,
       requestId: json['requestId'] as String?,
       locationNote: json['locationNote'] as String?,
@@ -88,4 +91,11 @@ class WorkPlan {
       totalCount: json['totalCount'] as int?,
     );
   }
+}
+
+class LeaderWorkPlans {
+  const LeaderWorkPlans({required this.teamSize, required this.workPlans});
+
+  final int teamSize;
+  final List<WorkPlan> workPlans;
 }

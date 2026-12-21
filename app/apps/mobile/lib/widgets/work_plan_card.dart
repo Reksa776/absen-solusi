@@ -173,3 +173,57 @@ class WorkPlanCard extends StatelessWidget {
     );
   }
 }
+
+/// Monitoring target kerja bawahan langsung untuk leader.
+class LeaderWorkPlansCard extends StatelessWidget {
+  const LeaderWorkPlansCard({
+    super.key,
+    required this.teamSize,
+    required this.plans,
+  });
+
+  final int teamSize;
+  final List<WorkPlan> plans;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const Key('leader-work-plans-card'),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(children: [
+            const Expanded(child: Text('Monitoring Target Tim', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: AppColors.ink))),
+            Text('$teamSize bawahan', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppColors.greenDark)),
+          ]),
+          const SizedBox(height: 8),
+          if (plans.isEmpty)
+            const Text('Belum ada target kerja dari bawahan hari ini.', style: TextStyle(fontSize: 11, color: AppColors.muted))
+          else
+            for (final plan in plans) ...[
+              if (plan != plans.first) const Divider(height: 16),
+              Text(plan.memberName?.trim().isNotEmpty == true ? plan.memberName! : 'Karyawan', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppColors.ink)),
+              const SizedBox(height: 2),
+              Text('${plan.workMode} · ${plan.progressLabel}', style: const TextStyle(fontSize: 10, color: AppColors.greenDark, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 4),
+              for (final item in plan.items)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Row(children: [
+                    Icon(item.isCompleted ? Icons.check_circle : Icons.circle_outlined, size: 14, color: item.isCompleted ? AppColors.green : AppColors.muted),
+                    const SizedBox(width: 6),
+                    Expanded(child: Text(item.title, style: TextStyle(fontSize: 10.5, color: item.isCompleted ? AppColors.muted : AppColors.ink, decoration: item.isCompleted ? TextDecoration.lineThrough : null))),
+                  ]),
+                ),
+            ],
+        ],
+      ),
+    );
+  }
+}

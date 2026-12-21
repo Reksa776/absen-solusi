@@ -25,6 +25,7 @@ type PositionOption = {
   divisionName: string | null;
 };
 type OfficeOption = { id: string; name: string };
+type LeaderOption = { id: string; name: string };
 
 const INITIAL: FormValues = {
   name: "", email: "", password: "", confirmPassword: "", status: "ACTIVE",
@@ -59,6 +60,7 @@ export function MemberCreateForm({
   divisions,
   positions,
   offices,
+  leaders = [],
   canManageOrganization,
   canAssignOffice,
 }: {
@@ -69,6 +71,7 @@ export function MemberCreateForm({
   divisions: DivisionOption[];
   positions: PositionOption[];
   offices: OfficeOption[];
+  leaders?: LeaderOption[];
   canManageOrganization: boolean;
   canAssignOffice: boolean;
 }) {
@@ -212,6 +215,19 @@ export function MemberCreateForm({
       };
       if (!response.ok) throw new Error(body.error?.message ?? "Data karyawan gagal disimpan.");
       const savedMemberId = editing ? memberId : body.memberId;
+      if (editing && savedMemberId && "leaderMemberId" in form) {
+        const leaderResponse = await fetch(
+          `/api/workspaces/${workspaceId}/members/${savedMemberId}/leader`,
+          {
+            method: "PATCH",
+            credentials: "same-origin",
+            headers: { "content-type": "application/json", "x-csrf-token": token },
+            body: JSON.stringify({ leaderMemberId: form.leaderMemberId || null }),
+          },
+        );
+        const leaderBody = (await leaderResponse.json().catch(() => ({}))) as { error?: { message?: string } };
+        if (!leaderResponse.ok) throw new Error(`Data karyawan tersimpan, tetapi penetapan atasan gagal: ${leaderBody.error?.message ?? "coba lagi"}`);
+      }
       if (photoFile) {
         if (!savedMemberId) throw new Error("Data tersimpan, tetapi ID karyawan untuk foto tidak ditemukan.");
         const photoData = new FormData();
@@ -362,6 +378,7 @@ export function MemberCreateForm({
           ].map((value) => ({ value, label: value })))}
           {canManageOrganization ? select("positionId", "Jabatan", positionsForDivision.map((item) => ({ value: item.id, label: item.name })) ) : null}
           {canManageOrganization ? select("divisionId", "Divisi", divisions.map((item) => ({ value: item.id, label: item.name }))) : null}
+          {editing && canManageOrganization ? select("leaderMemberId", "Atasan langsung", leaders.map((item) => ({ value: item.id, label: item.name }))) : null}
           {canAssignOffice ? select("officeId", "Lokasi kehadiran", offices.map((item) => ({ value: item.id, label: item.name }))) : null}
           {field("joinedAt", "Tanggal mulai bekerja", "date")}
           {select("status", "Status akun", [
