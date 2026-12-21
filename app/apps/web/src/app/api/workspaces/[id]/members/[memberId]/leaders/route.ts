@@ -19,15 +19,14 @@ export async function PATCH(
     const { id, memberId } = await context.params;
     await assertWorkspaceWriteLimit(ctx.userId, "workspace.organization");
     const body = await readJsonBody(request);
-    const leaderMemberId = body.leaderMemberId;
-    if (!(leaderMemberId === null || typeof leaderMemberId === "string")) {
-      return jsonResponse({ error: { code: "INVALID_INPUT", message: "Atasan tidak valid" } }, 400);
+    if (!Array.isArray(body.leaderMemberIds) || body.leaderMemberIds.some((value) => typeof value !== "string")) {
+      return jsonResponse({ error: { code: "INVALID_INPUT", message: "Daftar atasan tidak valid" } }, 400);
     }
     return jsonResponse(await assignMemberLeader({
       ctx,
       workspaceId: id,
       memberId,
-      leaderMemberId,
+      leaderMemberIds: body.leaderMemberIds,
       ip: getClientIp(request),
       userAgent: request.headers.get("user-agent"),
     }));

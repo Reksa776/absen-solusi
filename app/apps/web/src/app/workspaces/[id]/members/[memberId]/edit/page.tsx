@@ -43,7 +43,7 @@ export default async function EditMemberPage({
     divisionId: member.divisionId ?? "",
     positionId: member.positionId ?? "",
     officeId: member.officeLocationId ?? "",
-    leaderMemberId: member.leaderMemberId ?? "",
+    leaderMemberIds: member.leaderAssignments.map((item) => item.leaderMemberId).join(","),
   });
 
   return (

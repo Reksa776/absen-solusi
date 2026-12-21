@@ -273,7 +273,7 @@ export const API_ROUTE_POLICIES: Record<string, ApiRoutePolicy> = {
     kind: "permission",
     permission: "workspace.read",
   },
-  "/api/workspaces/:id/members/:memberId/leader": {
+  "/api/workspaces/:id/members/:memberId/leaders": {
     kind: "permission",
     permission: "member.manage",
   },

@@ -338,6 +338,9 @@ export async function getMemberEmployee(input: {
       user: { select: { name: true, email: true } },
       employeeProfile: true,
       roles: { include: { role: { select: { key: true } } } },
+      leaderAssignments: {
+        select: { leaderMemberId: true, leader: { select: { user: { select: { name: true } } } } },
+      },
     },
   }));
   if (!member) throw new HttpError(404, "MEMBER_NOT_FOUND", "Karyawan tidak ditemukan");

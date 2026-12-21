@@ -215,14 +215,18 @@ export function MemberCreateForm({
       };
       if (!response.ok) throw new Error(body.error?.message ?? "Data karyawan gagal disimpan.");
       const savedMemberId = editing ? memberId : body.memberId;
-      if (editing && savedMemberId && "leaderMemberId" in form) {
+      if (editing && savedMemberId && "leaderMemberIds" in form) {
+        const leaderMemberIds = (form.leaderMemberIds ?? "")
+          .split(",")
+          .map((id) => id.trim())
+          .filter(Boolean);
         const leaderResponse = await fetch(
-          `/api/workspaces/${workspaceId}/members/${savedMemberId}/leader`,
+          `/api/workspaces/${workspaceId}/members/${savedMemberId}/leaders`,
           {
             method: "PATCH",
             credentials: "same-origin",
             headers: { "content-type": "application/json", "x-csrf-token": token },
-            body: JSON.stringify({ leaderMemberId: form.leaderMemberId || null }),
+            body: JSON.stringify({ leaderMemberIds }),
           },
         );
         const leaderBody = (await leaderResponse.json().catch(() => ({}))) as { error?: { message?: string } };
@@ -378,7 +382,34 @@ export function MemberCreateForm({
           ].map((value) => ({ value, label: value })))}
           {canManageOrganization ? select("positionId", "Jabatan", positionsForDivision.map((item) => ({ value: item.id, label: item.name })) ) : null}
           {canManageOrganization ? select("divisionId", "Divisi", divisions.map((item) => ({ value: item.id, label: item.name }))) : null}
-          {editing && canManageOrganization ? select("leaderMemberId", "Atasan langsung", leaders.map((item) => ({ value: item.id, label: item.name }))) : null}
+          {editing && canManageOrganization ? (
+            <fieldset className="field" style={{ border: 0, padding: 0, margin: 0 }}>
+              <legend>Atasan yang memantau</legend>
+              <small className="field-hint">Pilih satu atau beberapa atasan langsung.</small>
+              <div style={{ display: "grid", gap: "0.5rem", marginTop: "0.5rem" }}>
+                {leaders.map((leader) => {
+                  const selected = (form.leaderMemberIds ?? "").split(",").includes(leader.id);
+                  return (
+                    <label key={leader.id} style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
+                      <input
+                        type="checkbox"
+                        checked={selected}
+                        disabled={busy}
+                        onChange={(event) => {
+                          const current = new Set((form.leaderMemberIds ?? "").split(",").filter(Boolean));
+                          if (event.target.checked) current.add(leader.id);
+                          else current.delete(leader.id);
+                          set("leaderMemberIds", [...current].join(","));
+                        }}
+                      />
+                      {leader.name}
+                    </label>
+                  );
+                })}
+                {leaders.length === 0 ? <span className="field-hint">Belum ada karyawan aktif lain untuk dipilih.</span> : null}
+              </div>
+            </fieldset>
+          ) : null}
           {canAssignOffice ? select("officeId", "Lokasi kehadiran", offices.map((item) => ({ value: item.id, label: item.name }))) : null}
           {field("joinedAt", "Tanggal mulai bekerja", "date")}
           {select("status", "Status akun", [

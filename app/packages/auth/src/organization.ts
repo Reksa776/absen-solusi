@@ -699,21 +699,25 @@ export async function assignMemberOrganization(input: {
   );
 }
 
-/** Admin menetapkan atasan langsung dalam tenant yang sama. */
+/** Admin menetapkan satu atau beberapa atasan langsung dalam tenant yang sama. */
 export async function assignMemberLeader(input: {
   ctx: TenantContext;
   workspaceId: string;
   memberId: string;
-  leaderMemberId: string | null;
+  leaderMemberIds: string[];
   ip?: string | null;
   userAgent?: string | null;
-}): Promise<{ memberId: string; leaderMemberId: string | null }> {
+}): Promise<{ memberId: string; leaderMemberIds: string[] }> {
   assertManage(input.ctx);
   assertWorkspaceReadClaim(input.ctx, input.workspaceId);
-  if (!isUuid(input.memberId) || (input.leaderMemberId && !isUuid(input.leaderMemberId))) {
+  const leaderMemberIds = [...new Set(input.leaderMemberIds)];
+  if (!isUuid(input.memberId) || leaderMemberIds.some((id) => !isUuid(id))) {
     throw new HttpError(400, "INVALID_MEMBER", "Karyawan atau atasan tidak valid");
   }
-  if (input.memberId === input.leaderMemberId) {
+  if (leaderMemberIds.length > 10) {
+    throw new HttpError(400, "INVALID_LEADER", "Maksimal 10 atasan untuk satu karyawan");
+  }
+  if (leaderMemberIds.includes(input.memberId)) {
     throw new HttpError(400, "INVALID_LEADER", "Karyawan tidak dapat menjadi atasannya sendiri");
   }
   return withTenant(input.ctx, async (db) => db.$transaction(async (tx) => {
@@ -721,16 +725,26 @@ export async function assignMemberLeader(input: {
       where: { id: input.memberId }, select: { id: true },
     });
     if (!member) throw new HttpError(404, "MEMBER_NOT_FOUND", "Karyawan tidak ditemukan");
-    if (input.leaderMemberId) {
-      const leader = await tx.workspaceMember.findFirst({
-        where: { id: input.leaderMemberId, status: "ACTIVE" }, select: { id: true },
+    if (leaderMemberIds.length) {
+      const leaders = await tx.workspaceMember.findMany({
+        where: { id: { in: leaderMemberIds }, status: "ACTIVE" }, select: { id: true },
       });
-      if (!leader) throw new HttpError(404, "LEADER_NOT_FOUND", "Atasan aktif tidak ditemukan");
+      if (leaders.length !== leaderMemberIds.length) {
+        throw new HttpError(404, "LEADER_NOT_FOUND", "Satu atau beberapa atasan aktif tidak ditemukan");
+      }
     }
-    await tx.workspaceMember.update({
-      where: { tenantId_id: { tenantId: input.ctx.tenantId, id: member.id } },
-      data: { leaderMemberId: input.leaderMemberId },
+    await tx.memberLeaderAssignment.deleteMany({
+      where: { tenantId: input.ctx.tenantId, memberId: member.id },
     });
+    if (leaderMemberIds.length) {
+      await tx.memberLeaderAssignment.createMany({
+        data: leaderMemberIds.map((leaderMemberId) => ({
+          tenantId: input.ctx.tenantId,
+          memberId: member.id,
+          leaderMemberId,
+        })),
+      });
+    }
     await writeAudit({
       tenantId: input.ctx.tenantId,
       actorType: "USER",
@@ -739,11 +753,11 @@ export async function assignMemberLeader(input: {
       action: "organization.member_leader_assign",
       resourceType: "member",
       resourceId: member.id,
-      metadata: { leaderMemberId: input.leaderMemberId },
+      metadata: { leaderMemberIds },
       ip: input.ip ?? null,
       userAgent: input.userAgent ?? null,
     }, tx);
-    return { memberId: member.id, leaderMemberId: input.leaderMemberId };
+    return { memberId: member.id, leaderMemberIds };
   }));
 }
 

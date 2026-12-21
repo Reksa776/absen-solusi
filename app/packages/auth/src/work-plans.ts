@@ -367,17 +367,21 @@ export async function listLeaderWorkPlans(input: {
     ? parseReportDay(input.date, "date")
     : startOfUtcDay(input.now ?? new Date());
   return withTenant(input.ctx, async (db) => {
-    const reports = await db.workspaceMember.findMany({
-      where: { leaderMemberId: input.ctx.memberId, status: "ACTIVE" },
-      select: { id: true },
+    const assignments = await db.memberLeaderAssignment.findMany({
+      where: {
+        leaderMemberId: input.ctx.memberId,
+        member: { status: "ACTIVE" },
+      },
+      select: { memberId: true },
     });
-    if (!reports.length) return { teamSize: 0, workPlans: [] };
+    if (!assignments.length) return { teamSize: 0, workPlans: [] };
+    const memberIds = [...new Set(assignments.map((assignment) => assignment.memberId))];
     const rows = await db.workPlan.findMany({
-      where: { memberId: { in: reports.map((member) => member.id) }, date },
+      where: { memberId: { in: memberIds }, date },
       include: WORK_PLAN_INCLUDE,
       orderBy: [{ memberId: "asc" }, { createdAt: "asc" }],
     });
-    return { teamSize: reports.length, workPlans: rows.map(toSummary) };
+    return { teamSize: memberIds.length, workPlans: rows.map(toSummary) };
   });
 }
 
