@@ -12,8 +12,8 @@ type NavEntry = NavGroup | { label: string; slug: string; permission: string; st
 
 const NAV_ENTRIES: readonly NavEntry[] = [
   {
-    label: "Analitik",
-    slug: "analytics",
+    label: "Dashboard",
+    slug: "dashboard",
     permission: "attendance.read",
     standalone: true,
   },
