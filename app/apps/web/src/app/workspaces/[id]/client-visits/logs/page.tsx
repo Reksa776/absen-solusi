@@ -78,6 +78,7 @@ export default async function ClientVisitLogsPage({
           memberName: log.memberName,
           type: log.type,
           timestampServer: log.timestampServer,
+          clientCapturedAt: log.clientCapturedAt,
           distanceMeters: log.distanceMeters,
           isInsideRadius: log.isInsideRadius,
           notes: log.notes,

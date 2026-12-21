@@ -13,6 +13,7 @@ export type AttendanceDetailRecord = {
   id: string;
   type: string;
   timestampServer: string;
+  clientCapturedAt: string | null;
   latitude: number;
   longitude: number;
   accuracyMeters: number;
@@ -76,7 +77,7 @@ function RecordBlock({
     <div className="detail-block">
       <div className="detail-block-head">
         <strong>{label}</strong>
-        <span className="mono">{stamp(record.timestampServer)}</span>
+        <span className="mono">{stamp(record.clientCapturedAt ?? record.timestampServer)}</span>
       </div>
       <div className="detail-photo">
         {/* Endpoint foto memeriksa sesi dan tenant sebelum menyajikan bytes. */}

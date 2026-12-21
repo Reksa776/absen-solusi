@@ -279,7 +279,7 @@ export function WfhReview({
                           disabled={busyId === row.id}
                           onClick={() => void review(row, "APPROVE")}
                         >
-                          Setujui
+                          Konfirmasi cepat
                         </button>
                         <button
                           type="button"

@@ -402,3 +402,56 @@ export async function updateOffice(input: {
   );
   return toSummary(updated);
 }
+
+export async function deleteOffice(input: {
+  ctx: TenantContext;
+  workspaceId: string;
+  officeId: string;
+  ip?: string | null;
+  userAgent?: string | null;
+}): Promise<void> {
+  assertManage(input.ctx);
+  assertWorkspaceReadClaim(input.ctx, input.workspaceId);
+
+  await withTenant(input.ctx, async (db) => {
+    await db.$transaction(async (tx) => {
+      const office = await tx.officeLocation.findFirst({
+        where: { id: input.officeId },
+        select: { id: true, name: true },
+      });
+      if (!office) {
+        throw new HttpError(404, "OFFICE_NOT_FOUND", "Lokasi absen tidak ditemukan");
+      }
+      const [members, attendance, broadcasts] = await Promise.all([
+        tx.workspaceMember.count({ where: { officeLocationId: office.id } }),
+        tx.attendanceLog.count({ where: { officeLocationId: office.id } }),
+        tx.broadcastMessage.count({ where: { locationId: office.id } }),
+      ]);
+      if (members || attendance || broadcasts) {
+        throw new HttpError(
+          409,
+          "OFFICE_IN_USE",
+          "Lokasi ini masih dipakai karyawan, riwayat presensi, atau broadcast. Nonaktifkan lokasinya agar tidak dipakai lagi.",
+        );
+      }
+      await tx.officeLocation.delete({
+        where: { tenantId_id: { tenantId: input.ctx.tenantId, id: office.id } },
+      });
+      await writeAudit(
+        {
+          tenantId: input.ctx.tenantId,
+          actorType: "USER",
+          actorUserId: input.ctx.userId,
+          actorMemberId: input.ctx.memberId,
+          action: "workspace.office_delete",
+          resourceType: "office_location",
+          resourceId: office.id,
+          metadata: { name: office.name },
+          ip: input.ip ?? null,
+          userAgent: input.userAgent ?? null,
+        },
+        tx,
+      );
+    });
+  });
+}

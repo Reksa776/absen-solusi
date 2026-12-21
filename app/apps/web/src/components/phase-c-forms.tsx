@@ -306,6 +306,7 @@ type LogRow = {
   memberName: string;
   type: string;
   timestampServer: string;
+  clientCapturedAt: string | null;
   distanceMeters: number | null;
   isInsideRadius: boolean | null;
   notes: string | null;
@@ -351,7 +352,7 @@ export function VisitLogTable({
             {logs.length === 0 ? <tr><td colSpan={9} className="empty">Belum ada kunjungan.</td></tr> : null}
             {logs.map((log) => (
               <tr key={log.id}>
-                <td className="mono nowrap">{new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short" }).format(new Date(log.timestampServer))}</td>
+                <td className="mono nowrap">{new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short" }).format(new Date(log.clientCapturedAt ?? log.timestampServer))}</td>
                 <td>{log.clientName}</td>
                 <td>{log.memberName}</td>
                 <td><span className="badge badge--neutral">{log.type}</span></td>

@@ -125,6 +125,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   MemberDevice? _device;
   bool _refreshingDevice = false;
   bool _wfhToday = false;
+  List<WfhRequest> _wfhRequests = const [];
+  String _wfhReason = '';
   List<BroadcastMessage> _broadcasts = const [];
   List<WarningLetter> _warnings = const [];
   LeaveBalance? _leaveBalance;
@@ -254,7 +256,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _offices = results[0] as List<OfficeLocation>;
         _history = results[1] as List<AttendanceLog>;
         _today = _history.where(_isToday).toList(growable: false);
-        _wfhToday = (results[2] as List<WfhRequest>).any(
+        _wfhRequests = results[2] as List<WfhRequest>;
+        _wfhToday = _wfhRequests.any(
           (row) =>
               row.status == 'APPROVED' && _isSameDay(row.date, DateTime.now()),
         );
@@ -563,8 +566,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   /// Izin GPS diminta saat tombol presensi ditekan, bukan saat aplikasi dibuka.
   Future<void> _startAttendance() async {
-    final action = _nextAction;
     if (_locating || _submitting) return;
+    if (!await _openModeSheet() || !mounted) return;
+    final action = _nextAction;
     // Waktu asli saat pengguna tap absen (dipakai untuk client_captured_at).
     final capturedAt = DateTime.now().toUtc();
 
@@ -648,21 +652,47 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final workMode = _outOfTown ? 'OUT_OF_TOWN' : _workMode;
       final reason = _outOfTown ? _outOfTownReason.trim() : null;
       final remote = workMode == 'WFH' || workMode == 'WFC';
-      if (remote && action == 'CHECK_IN') {
-        // Simpan rencana kerja lebih dulu agar lampiran gambar ikut tersimpan.
+      final hasRemoteRequestToday = _wfhRequests.any(
+        (request) =>
+            request.status != 'REJECTED' &&
+            _isSameDay(request.date, capturedAt),
+      );
+      if (remote && !hasRemoteRequestToday) {
+        final requestKey = createIdempotencyKey();
         try {
-          final plan = await api.saveWorkPlan(
+          final request = await api.submitWfh(
+            date: capturedAt.toLocal(),
+            reason: _wfhReason.trim(),
             workMode: workMode,
             locationNote: _locationNote,
-            items: _workPlanTitles,
+            workPlanItems: _workPlanTitles,
             planBytes: _planAttachmentBytes,
             planFilename: _planAttachmentName,
+            idempotencyKey: requestKey,
           );
-          if (mounted) setState(() => _workPlan = plan);
+          if (mounted) {
+            setState(() => _wfhRequests = [..._wfhRequests, request]);
+          }
         } on ApiException catch (error) {
-          // Rencana tersimpan di antrean; lanjutkan agar absensi juga masuk
-          // antrean dengan urutan yang sama.
-          if (error.code != 'SAVED_OFFLINE') rethrow;
+          if (error.code == 'SAVED_OFFLINE') {
+            if (mounted) {
+              setState(() {
+                _wfhRequests = [
+                  ..._wfhRequests,
+                  WfhRequest(
+                    id: requestKey,
+                    date: capturedAt.toLocal(),
+                    reason: _wfhReason.trim(),
+                    status: 'PENDING',
+                    workMode: workMode,
+                    locationNote: _locationNote,
+                  ),
+                ];
+              });
+            }
+          } else if (error.code != 'WFH_EXISTS') {
+            rethrow;
+          }
         }
       }
       final AttendanceLog recorded;
@@ -717,7 +747,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            action == 'CHECK_IN'
+            action == 'CHECK_IN' && recorded.isApprovalPending
+                ? 'Check-in ${recorded.workMode == 'WFC' ? 'WFC' : 'WFH'} dicatat. Menunggu konfirmasi admin.'
+                : action == 'CHECK_IN'
                 ? 'Check-in berhasil dicatat.'
                 : 'Check-out berhasil dicatat.',
           ),
@@ -1044,11 +1076,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (mounted) await _load();
   }
 
-  Future<void> _openModeSheet() async {
+  Future<bool> _openModeSheet() async {
     var selectedMode = _outOfTown
         ? 'OUT_OF_TOWN'
         : (_workMode == 'WFH' || _workMode == 'WFC' ? _workMode : 'OFFICE');
     final reason = TextEditingController(text: _outOfTownReason);
+    final remoteReason = TextEditingController(text: _wfhReason);
     final planDraft = WorkPlanDraft(
       location: _locationNote,
       items: _workPlanTitles,
@@ -1101,8 +1134,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ),
                     const SizedBox(height: 3),
                     const Text(
-                      'WFO bekerja di kantor, WFH dari rumah, dan WFC dari cafe '
-                      'atau lokasi remote. WFH/WFC wajib menyertakan rencana kerja.',
+                      'WFO di dalam radius kantor langsung disahkan. WFH/WFC '
+                      'tetap menunggu konfirmasi admin dan wajib menyertakan rencana kerja.',
                       style: TextStyle(
                         fontSize: 11.5,
                         height: 1.4,
@@ -1160,6 +1193,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         api: widget.auth.api,
                         onChanged: () => setSheetState(() {}),
                       ),
+                    if (remote) ...[
+                      const SizedBox(height: 10),
+                      TextField(
+                        key: const Key('home-remote-reason'),
+                        controller: remoteReason,
+                        minLines: 2,
+                        maxLines: 3,
+                        maxLength: 1000,
+                        decoration: const InputDecoration(
+                          labelText: 'Alasan pengajuan WFH/WFC',
+                          hintText: 'Jelaskan alasan bekerja dari lokasi ini (min. 10 karakter)',
+                          counterText: '',
+                          isDense: true,
+                        ),
+                      ),
+                    ],
                     if (selectedMode == 'OUT_OF_TOWN') ...[
                       const SizedBox(height: 10),
                       TextField(
@@ -1222,9 +1271,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             );
                             return;
                           }
+                          final hasRequestToday = _wfhRequests.any(
+                            (request) =>
+                                request.status != 'REJECTED' &&
+                                _isSameDay(request.date, DateTime.now()),
+                          );
+                          if (remoteSelected &&
+                              !hasRequestToday &&
+                              remoteReason.text.trim().length < 10) {
+                            setSheetState(
+                              () => validation =
+                                  'Alasan pengajuan minimal 10 karakter.',
+                            );
+                            return;
+                          }
                           Navigator.of(sheetContext).pop(true);
                         },
-                        child: const Text('Simpan mode'),
+                        child: const Text('Lanjut ke presensi'),
                       ),
                     ),
                   ],
@@ -1242,6 +1305,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ? selectedMode
             : 'OFFICE';
         _outOfTownReason = _outOfTown ? reason.text.trim() : '';
+        _wfhReason = selectedMode == 'WFH' || selectedMode == 'WFC'
+            ? remoteReason.text.trim()
+            : '';
         _locationNote = planDraft.locationController.text.trim();
         _workPlanTitles = planDraft.titles;
         _planAttachmentBytes = planDraft.attachmentBytes;
@@ -1249,7 +1315,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       });
     }
     reason.dispose();
+    remoteReason.dispose();
     planDraft.dispose();
+    return saved == true;
   }
 
   @override
@@ -1931,8 +1999,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               checkIn == null
                                   ? 'Belum Presensi Masuk'
                                   : 'Presensi Masuk, '
-                                        '${_shortDate(checkIn.workDate ?? dateTimeInZone(checkIn.timestampServer, zone))} '
-                                        '(${_timeText(dateTimeInZone(checkIn.timestampServer, zone))} ${_zoneLabel(zone)})',
+                                        '${_shortDate(checkIn.workDate ?? dateTimeInZone(checkIn.eventTime, zone))} '
+                                        '(${_timeText(dateTimeInZone(checkIn.eventTime, zone))} ${_zoneLabel(zone)})',
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(

@@ -156,8 +156,8 @@ export default async function DailyAttendancePage({
                       <span className="cell-title">{row.memberName}</span>
                       <span className="cell-sub">{row.divisionName ?? row.memberEmail}</span>
                     </td>
-                    <td className="mono nowrap">{row.checkIn ? time(row.checkIn.timestampServer) : "—"}</td>
-                    <td className="mono nowrap">{row.checkOut ? time(row.checkOut.timestampServer) : "—"}</td>
+                    <td className="mono nowrap">{row.checkIn ? time(row.checkIn.clientCapturedAt ?? row.checkIn.timestampServer) : "—"}</td>
+                    <td className="mono nowrap">{row.checkOut ? time(row.checkOut.clientCapturedAt ?? row.checkOut.timestampServer) : "—"}</td>
                     <td>
                       <span className="cell-title">{primary?.officeName ?? "Tanpa kantor"}</span>
                       <span className="cell-sub mono">

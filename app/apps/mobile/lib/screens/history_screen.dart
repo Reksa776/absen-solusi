@@ -161,12 +161,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
       final current = grouped.putIfAbsent(key, () => _DayLog(date));
       if (row.isCheckIn) {
         if (current.checkIn == null ||
-            row.timestampServer.isAfter(current.checkIn!.timestampServer)) {
+            row.eventTime.isAfter(current.checkIn!.eventTime)) {
           current.checkIn = row;
         }
       } else {
         if (current.checkOut == null ||
-            row.timestampServer.isAfter(current.checkOut!.timestampServer)) {
+            row.eventTime.isAfter(current.checkOut!.eventTime)) {
           current.checkOut = row;
         }
       }
@@ -184,7 +184,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
     }
     final events = <_ActivityEvent>[];
     for (final rows in grouped.values) {
-      rows.sort((a, b) => a.timestampServer.compareTo(b.timestampServer));
+      rows.sort((a, b) => a.eventTime.compareTo(b.eventTime));
       for (final row in rows) {
         events.add(
           _ActivityEvent(
@@ -201,7 +201,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
             date: last.workDate ?? last.timestampServer,
             type: 'CHECK_OUT',
             log: null,
-            sortAt: last.timestampServer.add(const Duration(milliseconds: 1)),
+            sortAt: last.eventTime.add(const Duration(milliseconds: 1)),
           ),
         );
       }
@@ -278,8 +278,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
           auth: widget.auth,
           timezone: 'Asia/Jakarta',
           initialDate: day.date.toLocal(),
-          initialCheckInTime: day.checkIn?.timestampServer.toLocal(),
-          initialCheckOutTime: day.checkOut?.timestampServer.toLocal(),
+          initialCheckInTime: day.checkIn?.eventTime.toLocal(),
+          initialCheckOutTime: day.checkOut?.eventTime.toLocal(),
           initialKind: 'ADJUST',
           logType: event.type,
           attendanceLogId: event.log?.id,
@@ -729,7 +729,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
     final correction = _correctionForEvent(event);
     final local = event.date.toLocal();
     final isCheckIn = event.type == 'CHECK_IN';
-    final time = row == null ? '—' : _time(row.timestampServer);
+    final time = row == null ? '—' : _time(row.eventTime);
     final eventKey = row?.id ?? '${_dayKey(event.date)}-check-out';
     return Row(
       key: Key('history-card-${event.type}-$eventKey'),
@@ -1151,7 +1151,7 @@ class _ActivityEvent {
     required this.type,
     required this.log,
     DateTime? sortAt,
-  }) : sortAt = sortAt ?? log?.timestampServer ?? date;
+  }) : sortAt = sortAt ?? log?.eventTime ?? date;
 
   final DateTime date;
   final String type;

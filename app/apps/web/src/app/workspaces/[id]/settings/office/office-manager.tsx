@@ -238,6 +238,35 @@ export function OfficeManager({
     }
   }
 
+  async function remove(office: Office) {
+    if (!window.confirm(`Hapus lokasi absen “${office.name}”? Lokasi yang memiliki riwayat atau masih dipakai karyawan perlu dinonaktifkan.`)) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const token = await csrfToken();
+      const response = await fetch(`/api/workspaces/${workspaceId}/office/${office.id}`, {
+        method: "DELETE",
+        credentials: "same-origin",
+        headers: { "x-csrf-token": token },
+      });
+      const body = (await response.json().catch(() => ({}))) as {
+        error?: { message?: string };
+      };
+      if (!response.ok) {
+        setError(body.error?.message ?? "Lokasi absen tidak dapat dihapus.");
+        return;
+      }
+      if (editingId === office.id) reset();
+      setNotice("Lokasi absen dihapus.");
+      router.refresh();
+    } catch {
+      setError("Tidak dapat menghubungi server.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const canPreview = validCoordinates(form.latitude, form.longitude);
   const previewUrl = canPreview ? mapEmbed(form.latitude, form.longitude) : null;
 
@@ -477,6 +506,14 @@ export function OfficeManager({
                         disabled={busy}
                       >
                         {office.isActive ? "Nonaktifkan" : "Aktifkan"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn--danger btn--sm"
+                        onClick={() => void remove(office)}
+                        disabled={busy}
+                      >
+                        Hapus
                       </button>
                     </div>
                   </td>

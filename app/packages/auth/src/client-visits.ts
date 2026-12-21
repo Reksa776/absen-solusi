@@ -17,6 +17,7 @@ import {
 } from "./client-visit-proof.js";
 import { parseReportDay } from "./reports.js";
 import { assertWorkspaceReadClaim } from "./workspaces.js";
+import { zonedDateKey } from "./zoned-day.js";
 
 const DAY_MS = 86_400_000;
 export const CLIENT_VISIT_RADIUS_MIN = 10;
@@ -52,6 +53,7 @@ export type ClientVisitLogSummary = {
   memberName: string;
   type: string;
   timestampServer: string;
+  clientCapturedAt: string | null;
   latitude: number;
   longitude: number;
   address: string | null;
@@ -307,6 +309,7 @@ function toLog(row: {
   memberId: string;
   type: string;
   timestampServer: Date;
+  clientCapturedAt: Date | null;
   latitude: number;
   longitude: number;
   address: string | null;
@@ -330,6 +333,7 @@ function toLog(row: {
     memberName: row.member.user.name,
     type: row.type,
     timestampServer: row.timestampServer.toISOString(),
+    clientCapturedAt: row.clientCapturedAt?.toISOString() ?? null,
     latitude: row.latitude,
     longitude: row.longitude,
     address: row.address,
@@ -869,7 +873,7 @@ export async function recordClientVisit(input: {
       ? null
       : text(input.address, "Alamat client", 0, 500, true);
   const address = providedAddress ?? (await reverseGeocodeCoordinates(latitude, longitude));
-  const today = dayKey(now);
+  const eventTime = clientCapturedAt ?? now;
 
   const schedule = await withTenant(input.ctx, (db) =>
     db.clientVisitSchedule.findFirst({
@@ -880,10 +884,18 @@ export async function recordClientVisit(input: {
   if (!schedule) {
     throw new HttpError(404, "CLIENT_VISIT_NOT_FOUND", "Jadwal kunjungan tidak ditemukan");
   }
+  const patternAssignment = await withTenant(input.ctx, (db) =>
+    db.workPatternAssignment.findFirst({
+      where: { memberId: input.ctx.memberId },
+      select: { workPattern: { select: { timezone: true } } },
+    }),
+  );
+  const timezone = patternAssignment?.workPattern.timezone ?? "Asia/Jakarta";
+  const eventDay = zonedDateKey(eventTime, timezone);
   if (schedule.status === "CANCELLED") {
     throw new HttpError(409, "VISIT_CANCELLED", "Jadwal kunjungan telah dibatalkan");
   }
-  if (dayKey(schedule.scheduledDate) !== today) {
+  if (dayKey(schedule.scheduledDate) !== eventDay) {
     throw new HttpError(409, "VISIT_NOT_TODAY", "Kunjungan hanya dapat dicatat pada tanggal jadwal");
   }
   const existing = schedule.logs.find((log) => log.type === type);
@@ -926,7 +938,13 @@ export async function recordClientVisit(input: {
   const checkIn = schedule.logs.find((log) => log.type === "CHECK_IN");
   const durationMinutes =
     type === "CHECK_OUT" && checkIn
-      ? Math.max(0, Math.round((now.getTime() - checkIn.timestampServer.getTime()) / 60_000))
+      ? Math.max(
+          0,
+          Math.round(
+            (eventTime.getTime() - (checkIn.clientCapturedAt ?? checkIn.timestampServer).getTime()) /
+              60_000,
+          ),
+        )
       : null;
 
   const row = await withTenant(input.ctx, (db) =>
@@ -1155,10 +1173,21 @@ export async function listWorkspaceClientVisitLogs(input: {
         member: { roles: { none: { role: { key: { in: [...ADMIN_ROLE_KEYS] } } } } },
         ...(from || to
           ? {
-              timestampServer: {
-                ...(from ? { gte: from } : {}),
-                ...(to ? { lt: addDays(to, 1) } : {}),
-              },
+              OR: [
+                {
+                  clientCapturedAt: {
+                    ...(from ? { gte: addDays(from, -1) } : {}),
+                    ...(to ? { lt: addDays(addDays(to, 1), 1) } : {}),
+                  },
+                },
+                {
+                  clientCapturedAt: null,
+                  timestampServer: {
+                    ...(from ? { gte: from } : {}),
+                    ...(to ? { lt: addDays(to, 1) } : {}),
+                  },
+                },
+              ],
             }
           : {}),
         ...(input.memberId ? { memberId: input.memberId } : {}),
@@ -1167,10 +1196,28 @@ export async function listWorkspaceClientVisitLogs(input: {
       },
       include: LOG_INCLUDE,
       orderBy: [{ timestampServer: "desc" }, { id: "desc" }],
-      take: 500,
     }),
   );
-  return rows.map(toLog);
+  const assignments = await withTenant(input.ctx, (db) =>
+    db.workPatternAssignment.findMany({
+      select: { memberId: true, workPattern: { select: { timezone: true } } },
+    }),
+  );
+  const timezones = new Map(assignments.map((row) => [row.memberId, row.workPattern.timezone]));
+  return rows
+    .filter((row) => {
+      const eventDay = zonedDateKey(
+        row.clientCapturedAt ?? row.timestampServer,
+        timezones.get(row.memberId) ?? "Asia/Jakarta",
+      );
+      return (!input.from || eventDay >= input.from) && (!input.to || eventDay <= input.to);
+    })
+    .sort((left, right) =>
+      (right.clientCapturedAt ?? right.timestampServer).getTime() -
+      (left.clientCapturedAt ?? left.timestampServer).getTime(),
+    )
+    .slice(0, 500)
+    .map(toLog);
 }
 
 export async function listWorkspaceClientVisitExportRows(input: {
@@ -1203,10 +1250,21 @@ export async function listWorkspaceClientVisitExportRows(input: {
           member: { roles: { none: { role: { key: { in: [...ADMIN_ROLE_KEYS] } } } } },
           ...(from || to
             ? {
-                timestampServer: {
-                  ...(from ? { gte: from } : {}),
-                  ...(to ? { lt: addDays(to, 1) } : {}),
-                },
+                OR: [
+                  {
+                    clientCapturedAt: {
+                      ...(from ? { gte: addDays(from, -1) } : {}),
+                      ...(to ? { lt: addDays(addDays(to, 1), 1) } : {}),
+                    },
+                  },
+                  {
+                    clientCapturedAt: null,
+                    timestampServer: {
+                      ...(from ? { gte: from } : {}),
+                      ...(to ? { lt: addDays(to, 1) } : {}),
+                    },
+                  },
+                ],
               }
             : {}),
           ...(input.memberId ? { memberId: input.memberId } : {}),
@@ -1229,13 +1287,26 @@ export async function listWorkspaceClientVisitExportRows(input: {
     ]),
   );
 
+  const assignments = await withTenant(input.ctx, (db) =>
+    db.workPatternAssignment.findMany({
+      select: { memberId: true, workPattern: { select: { timezone: true } } },
+    }),
+  );
+  const timezones = new Map(assignments.map((row) => [row.memberId, row.workPattern.timezone]));
+  const filteredLogs = logs.filter((log) => {
+    const eventDay = zonedDateKey(
+      log.clientCapturedAt ?? log.timestampServer,
+      timezones.get(log.memberId) ?? "Asia/Jakarta",
+    );
+    return (!input.from || eventDay >= input.from) && (!input.to || eventDay <= input.to);
+  });
   type ExportLog = (typeof logs)[number];
   const scheduled = new Map<
     string,
     { checkIn?: ExportLog; checkOut?: ExportLog }
   >();
   const adHoc: ExportLog[] = [];
-  for (const log of logs) {
+  for (const log of filteredLogs) {
     if (!log.scheduleId) {
       adHoc.push(log);
       continue;
@@ -1255,8 +1326,8 @@ export async function listWorkspaceClientVisitExportRows(input: {
     memberName: anchor.member.user.name,
     positionName: anchor.member.position?.name ?? null,
     clientName: anchor.client?.name ?? anchor.clientName ?? "Kunjungan client",
-    checkInAt: checkIn ? checkIn.timestampServer.toISOString() : null,
-    checkOutAt: checkOut ? checkOut.timestampServer.toISOString() : null,
+    checkInAt: checkIn ? (checkIn.clientCapturedAt ?? checkIn.timestampServer).toISOString() : null,
+    checkOutAt: checkOut ? (checkOut.clientCapturedAt ?? checkOut.timestampServer).toISOString() : null,
     checkInPhotoFileName: checkIn?.photoFileName ?? null,
     checkOutPhotoFileName: checkOut?.photoFileName ?? null,
     checkInNotes: checkIn?.notes ?? null,

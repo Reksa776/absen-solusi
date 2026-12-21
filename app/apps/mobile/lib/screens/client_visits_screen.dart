@@ -1098,7 +1098,7 @@ class _ClientVisitsScreenState extends State<ClientVisitsScreen>
               ),
               child: Text(
                 schedule.checkIn!.isInsideRadius
-                    ? 'Check-in ${_time(schedule.checkIn!.timestampServer)} • '
+                    ? 'Check-in ${_time(schedule.checkIn!.eventTime)} • '
                           '${schedule.checkIn!.distanceMeters.toStringAsFixed(0)} m dari client'
                     : 'Check-in di luar radius (${schedule.checkIn!.distanceMeters.toStringAsFixed(0)} m). Admin akan memverifikasi.',
                 style: const TextStyle(
@@ -1181,7 +1181,7 @@ class _ClientVisitsScreenState extends State<ClientVisitsScreen>
                 ),
                 Text(
                   '${_date(schedule.scheduledDate)} • '
-                  '${schedule.checkIn == null ? 'tidak check-in' : _time(schedule.checkIn!.timestampServer)}'
+                  '${schedule.checkIn == null ? 'tidak check-in' : _time(schedule.checkIn!.eventTime)}'
                   '${schedule.checkOut?.durationMinutes == null ? '' : ' • ${schedule.checkOut!.durationMinutes} menit'}',
                   style: const TextStyle(
                     fontSize: 10.5,

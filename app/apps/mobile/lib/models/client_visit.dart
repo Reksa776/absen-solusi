@@ -6,6 +6,7 @@ class ClientVisitLog {
     required this.memberName,
     required this.type,
     required this.timestampServer,
+    this.clientCapturedAt,
     required this.latitude,
     required this.longitude,
     required this.accuracyMeters,
@@ -27,6 +28,7 @@ class ClientVisitLog {
       timestampServer:
           DateTime.tryParse(json['timestampServer'] as String? ?? '') ??
           DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+      clientCapturedAt: DateTime.tryParse(json['clientCapturedAt'] as String? ?? ''),
       latitude: (json['latitude'] as num?)?.toDouble() ?? 0,
       longitude: (json['longitude'] as num?)?.toDouble() ?? 0,
       accuracyMeters: (json['accuracyMeters'] as num?)?.toDouble() ?? 0,
@@ -45,6 +47,7 @@ class ClientVisitLog {
   final String memberName;
   final String type;
   final DateTime timestampServer;
+  final DateTime? clientCapturedAt;
   final double latitude;
   final double longitude;
   final double accuracyMeters;
@@ -57,6 +60,7 @@ class ClientVisitLog {
 
   bool get isCheckIn => type == 'CHECK_IN';
   bool get hasPhoto => photoUrl != null;
+  DateTime get eventTime => (clientCapturedAt ?? timestampServer).toUtc();
 }
 
 class ClientVisitSchedule {

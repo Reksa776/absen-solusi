@@ -184,7 +184,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       final now = DateTime.now();
       final logs = await widget.auth.api.attendanceHistory();
       for (final log in logs) {
-        final local = log.timestampServer.toLocal();
+        final local = log.eventTime.toLocal();
         if (local.year != now.year ||
             local.month != now.month ||
             local.day != now.day) {

@@ -27,8 +27,8 @@ export default async function ClientVisitsPage({ params }: { params: Promise<{ i
     plannedEndTime: row.plannedEndTime,
     purpose: row.purpose,
     status: row.visitStatus,
-    checkInAt: row.checkIn?.timestampServer ?? null,
-    checkOutAt: row.checkOut?.timestampServer ?? null,
+    checkInAt: row.checkIn?.clientCapturedAt ?? row.checkIn?.timestampServer ?? null,
+    checkOutAt: row.checkOut?.clientCapturedAt ?? row.checkOut?.timestampServer ?? null,
     durationMinutes: row.checkOut?.durationMinutes ?? null,
     validationStatus: row.checkOut?.validationStatus ?? row.checkIn?.validationStatus ?? null,
   }));

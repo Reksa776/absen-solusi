@@ -711,7 +711,7 @@ class _RequestsTabState extends State<RequestsTab> {
       for (final row in _outOfTown)
         _requestCard(
           icon: Icons.flight_takeoff,
-          title: 'Presensi Luar Kota • ${_date(row.timestampServer)}',
+          title: 'Presensi Luar Kota • ${_date(row.eventTime)}',
           subtitle:
               '${row.label} • '
               '${row.outOfTownReason ?? 'Tanpa catatan alasan'}',

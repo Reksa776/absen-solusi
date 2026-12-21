@@ -359,7 +359,7 @@ export function HolidayManager({
             ))}
           </ul>
           <p className="section-note" style={{ marginTop: "0.8rem" }}>
-            Klik tanggal mana pun di kalender untuk menandai atau mengubah hari libur.
+            Pilih hari libur di daftar atau kalender untuk mengubah tanggalnya jika jadwal nasional diundur.
           </p>
         </aside>
       </div>
@@ -383,8 +383,11 @@ export function HolidayManager({
               </button>
             </div>
             <form onSubmit={save} className="stack" style={{ marginTop: "0.9rem" }}>
+              {modal.id ? (
+                <p className="section-note">Jika jadwal libur nasional diundur, ubah tanggalnya di bawah lalu simpan.</p>
+              ) : null}
               <label className="field">
-                Tanggal
+                {modal.id ? "Tanggal baru" : "Tanggal"}
                 <input type="date" required value={dateDraft} onChange={(event) => setDateDraft(event.target.value)} />
               </label>
               <label className="field">
@@ -400,7 +403,7 @@ export function HolidayManager({
               </label>
               <div className="btn-row">
                 <button type="submit" className="btn btn--primary" disabled={busy}>
-                  {busy ? "Menyimpan…" : "Simpan"}
+                  {busy ? "Menyimpan…" : modal.id ? "Simpan tanggal baru" : "Simpan"}
                 </button>
                 <button type="button" className="btn btn--secondary" onClick={() => setModal(null)} disabled={busy}>
                   Batal

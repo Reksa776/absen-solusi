@@ -149,6 +149,7 @@ export {
 } from "./member-office.js";
 export {
   createOffice,
+  deleteOffice,
   isValidTimezone,
   listOffices,
   OFFICE_ADDRESS_MAX_LENGTH,

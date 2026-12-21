@@ -90,11 +90,11 @@ class ActivityDetailScreen extends StatelessWidget {
           auth: auth,
           initialDate: _eventDate.toLocal(),
           initialCheckInTime: _isCheckIn
-              ? row?.timestampServer.toLocal()
+              ? row?.eventTime.toLocal()
               : null,
           initialCheckOutTime: _isCheckIn
               ? null
-              : row?.timestampServer.toLocal(),
+              : row?.eventTime.toLocal(),
           initialKind: 'ADJUST',
           logType: type,
           attendanceLogId: row?.id,
@@ -218,7 +218,7 @@ class ActivityDetailScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final row = log;
-    final eventAt = row?.timestampServer;
+    final eventAt = row?.eventTime;
     return Scaffold(
       key: const Key('activity-detail'),
       backgroundColor: Colors.transparent,
