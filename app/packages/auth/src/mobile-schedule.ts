@@ -4,6 +4,7 @@ import {
   WORK_PATTERN_DAY_LABELS,
   WORK_PATTERN_DAY_NUMBERS,
 } from "./work-pattern-schedule.js";
+import { nationalHolidaysForYear } from "./national-holidays.js";
 
 export type MobileScheduleDay = {
   dayOfWeek: number;
