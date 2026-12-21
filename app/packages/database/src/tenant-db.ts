@@ -78,6 +78,7 @@ const TENANT_MODELS = new Set([
   "Role",
   "RolePermission",
   "MemberRole",
+  "MemberLeaderAssignment",
   "AuditLog",
   "OfficeLocation",
   "AttendanceLog",
