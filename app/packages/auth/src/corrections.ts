@@ -14,7 +14,7 @@ import { assertApprovalActor, resolveApprovalStep } from "./approvals.js";
 import { HttpError } from "./http.js";
 import { createInAppNotification, notifyWorkspaceApprovers } from "./inbox.js";
 import { logger } from "./logger.js";
-import { sendPushNotificationToMember } from "./push-notifications.js";
+import { sendPushNotificationToMember, sendPushNotificationToUser } from "./push-notifications.js";
 import { assertWorkspaceReadClaim } from "./workspaces.js";
 import {
   dayKeyDiff,
@@ -487,7 +487,7 @@ export async function submitCorrection(
     });
     if (result.status === "PENDING") {
       try {
-        await withTenant(input.ctx, (db) =>
+        const approverUserIds = await withTenant(input.ctx, (db) =>
           db.$transaction((tx) =>
             notifyWorkspaceApprovers(tx, {
               tenantId: input.ctx.tenantId,
@@ -499,6 +499,15 @@ export async function submitCorrection(
             }),
           ),
         );
+        await Promise.all(approverUserIds.map((userId) => sendPushNotificationToUser(userId, {
+          title: "Pengajuan revisi kehadiran baru",
+          body: `${requestType === "CHECK_IN" ? "Revisi jam masuk" : "Revisi jam pulang"} diajukan untuk ${requestedTimestamp.toISOString().slice(0, 10)}.`,
+          data: {
+            type: "correction_requested",
+            correctionId: correctionId,
+            linkUrl: `/workspaces/${input.ctx.tenantId}/corrections`,
+          },
+        })));
       } catch (error) {
         logger.error("Failed to notify approvers about attendance correction", {
           tenantId: input.ctx.tenantId,

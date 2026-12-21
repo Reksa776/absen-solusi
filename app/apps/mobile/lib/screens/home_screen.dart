@@ -1077,10 +1077,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<bool> _openModeSheet() async {
-    var selectedMode = _outOfTown
-        ? 'OUT_OF_TOWN'
-        : (_workMode == 'WFH' || _workMode == 'WFC' ? _workMode : 'OFFICE');
-    final reason = TextEditingController(text: _outOfTownReason);
+    var selectedMode =
+        _workMode == 'WFH' || _workMode == 'WFC' ? _workMode : 'OFFICE';
     final remoteReason = TextEditingController(text: _wfhReason);
     final planDraft = WorkPlanDraft(
       location: _locationNote,
@@ -1162,11 +1160,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           onTap: () =>
                               setSheetState(() => selectedMode = 'WFH'),
                         ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
+                        const SizedBox(width: 8),
                         _modeButton(
                           key: const Key('home-mode-wfc'),
                           label: 'WFC',
@@ -1174,15 +1168,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           selected: selectedMode == 'WFC',
                           onTap: () =>
                               setSheetState(() => selectedMode = 'WFC'),
-                        ),
-                        const SizedBox(width: 8),
-                        _modeButton(
-                          key: const Key('home-mode-out-of-town'),
-                          label: 'Luar kota',
-                          icon: Icons.flight_takeoff,
-                          selected: selectedMode == 'OUT_OF_TOWN',
-                          onTap: () =>
-                              setSheetState(() => selectedMode = 'OUT_OF_TOWN'),
                         ),
                       ],
                     ),
@@ -1209,26 +1194,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         ),
                       ),
                     ],
-                    if (selectedMode == 'OUT_OF_TOWN') ...[
-                      const SizedBox(height: 10),
-                      TextField(
-                        key: const Key('home-out-of-town-reason'),
-                        controller: reason,
-                        minLines: 2,
-                        maxLines: 3,
-                        maxLength: 500,
-                        onChanged: (_) {
-                          if (validation != null) {
-                            setSheetState(() => validation = null);
-                          }
-                        },
-                        decoration: const InputDecoration(
-                          hintText: 'Tujuan dan keperluan dinas luar kota (min. 10 karakter)',
-                          counterText: '',
-                          isDense: true,
-                        ),
-                      ),
-                    ],
                     if (validation != null) ...[
                       const SizedBox(height: 6),
                       Text(
@@ -1246,14 +1211,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       child: FilledButton(
                         key: const Key('home-mode-save'),
                         onPressed: () {
-                          if (selectedMode == 'OUT_OF_TOWN' &&
-                              reason.text.trim().length < 10) {
-                            setSheetState(
-                              () => validation =
-                                  'Alasan dinas luar kota minimal 10 karakter.',
-                            );
-                            return;
-                          }
                           final remoteSelected =
                               selectedMode == 'WFH' || selectedMode == 'WFC';
                           if (selectedMode == 'WFC' &&
@@ -1300,11 +1257,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
     if (saved == true && mounted) {
       setState(() {
-        _outOfTown = selectedMode == 'OUT_OF_TOWN';
+        _outOfTown = false;
         _workMode = selectedMode == 'WFH' || selectedMode == 'WFC'
             ? selectedMode
             : 'OFFICE';
-        _outOfTownReason = _outOfTown ? reason.text.trim() : '';
+        _outOfTownReason = '';
         _wfhReason = selectedMode == 'WFH' || selectedMode == 'WFC'
             ? remoteReason.text.trim()
             : '';
@@ -1314,7 +1271,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _planAttachmentName = planDraft.attachmentName;
       });
     }
-    reason.dispose();
     remoteReason.dispose();
     planDraft.dispose();
     return saved == true;

@@ -9,8 +9,8 @@ import {
 } from "@absensi/database";
 
 import { HttpError } from "./http.js";
-import { createInAppNotification } from "./inbox.js";
-import { sendPushNotificationToMember } from "./push-notifications.js";
+import { createInAppNotification, notifyWorkspaceApprovers } from "./inbox.js";
+import { sendPushNotificationToMember, sendPushNotificationToUser } from "./push-notifications.js";
 import { parseReportDay } from "./reports.js";
 import { dayKeyToDate, zonedDateKey } from "./zoned-day.js";
 import {
@@ -180,7 +180,7 @@ export async function submitWfh(input: {
     ? await storeWorkPlanAttachment(requestId, input.attachment)
     : null;
 
-  const created = await withTenant(input.ctx, (db) =>
+  const { created, approverUserIds } = await withTenant(input.ctx, (db) =>
     db.$transaction(async (tx) => {
       const office = await tx.officeLocation.findFirst({
         where: { isActive: true },
@@ -233,6 +233,14 @@ export async function submitWfh(input: {
         where: { id: requestId },
         include: WFH_INCLUDE,
       });
+      const approverUserIds = await notifyWorkspaceApprovers(tx, {
+        tenantId: input.ctx.tenantId,
+        excludeMemberId: input.ctx.memberId,
+        type: "WFH_REQUESTED",
+        title: `Pengajuan ${workMode} baru`,
+        body: `${row.member.user.name} mengajukan ${workMode} tanggal ${date.toISOString().slice(0, 10)}.`,
+        linkUrl: `/workspaces/${input.ctx.tenantId}/wfh`,
+      });
       await writeAudit(
         {
           tenantId: input.ctx.tenantId,
@@ -254,9 +262,14 @@ export async function submitWfh(input: {
         },
         tx,
       );
-      return row;
+      return { created: row, approverUserIds };
     }),
   );
+  await Promise.all(approverUserIds.map((userId) => sendPushNotificationToUser(userId, {
+    title: `Pengajuan ${workMode} baru`,
+    body: `${created.member.user.name} mengajukan ${workMode} tanggal ${date.toISOString().slice(0, 10)}.`,
+    data: { type: "wfh_requested", requestId: created.id, linkUrl: `/workspaces/${input.ctx.tenantId}/wfh` },
+  })));
   return toSummary(created);
 }
 

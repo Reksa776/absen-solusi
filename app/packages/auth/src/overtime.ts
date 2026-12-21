@@ -5,7 +5,7 @@ import { isUuid, withTenant, writeAudit, type TenantContext } from "@absensi/dat
 import { assertApprovalActor, resolveApprovalStep } from "./approvals.js";
 import { HttpError } from "./http.js";
 import { createInAppNotification, notifyWorkspaceApprovers } from "./inbox.js";
-import { sendPushNotificationToMember } from "./push-notifications.js";
+import { sendPushNotificationToMember, sendPushNotificationToUser } from "./push-notifications.js";
 import { parseReportDay, startOfUtcDay } from "./reports.js";
 import { assertWorkspaceReadClaim } from "./workspaces.js";
 
@@ -133,7 +133,7 @@ export async function submitOvertime(input: {
     );
   }
 
-  const created = await withTenant(input.ctx, (db) =>
+  const { created, approverUserIds } = await withTenant(input.ctx, (db) =>
     db.$transaction(async (tx) => {
       const pending = await tx.overtimeRequest.findFirst({
         where: { memberId: input.ctx.memberId, date, status: "PENDING" },
@@ -155,7 +155,7 @@ export async function submitOvertime(input: {
         },
         include: { member: { include: { user: { select: { name: true } } } } },
       });
-      await notifyWorkspaceApprovers(tx, {
+      const approverUserIds = await notifyWorkspaceApprovers(tx, {
         tenantId: input.ctx.tenantId,
         excludeMemberId: input.ctx.memberId,
         type: "OVERTIME_REQUESTED",
@@ -178,9 +178,14 @@ export async function submitOvertime(input: {
         },
         tx,
       );
-      return row;
+      return { created: row, approverUserIds };
     }),
   );
+  await Promise.all(approverUserIds.map((userId) => sendPushNotificationToUser(userId, {
+    title: "Pengajuan lembur baru",
+    body: `${created.member.user.name} mengajukan lembur tanggal ${date.toISOString().slice(0, 10)}.`,
+    data: { type: "overtime_requested", requestId: created.id, linkUrl: `/workspaces/${input.ctx.tenantId}/overtime` },
+  })));
   return toSummary(created);
 }
 

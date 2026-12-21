@@ -11,7 +11,7 @@ import {
 import { assertApprovalActor, resolveApprovalStep } from "./approvals.js";
 import { HttpError } from "./http.js";
 import { createInAppNotification, notifyWorkspaceApprovers } from "./inbox.js";
-import { sendPushNotificationToMember } from "./push-notifications.js";
+import { sendPushNotificationToMember, sendPushNotificationToUser } from "./push-notifications.js";
 import { parseReportDay } from "./reports.js";
 import {
   createWorkPatternRuleIndex,
@@ -557,7 +557,7 @@ export async function submitLeaveRequest(input: {
     );
   }
 
-  const created = await withTenant(input.ctx, (db) =>
+  const { created, approverUserIds } = await withTenant(input.ctx, (db) =>
     db.$transaction(async (tx) => {
       const [holidays, patternAssignment] = await Promise.all([
         tx.workspaceHoliday.findMany({
@@ -632,7 +632,7 @@ export async function submitLeaveRequest(input: {
         },
         include: INCLUDE,
       });
-      await notifyWorkspaceApprovers(tx, {
+      const approverUserIds = await notifyWorkspaceApprovers(tx, {
         tenantId: input.ctx.tenantId,
         excludeMemberId: input.ctx.memberId,
         type: "LEAVE_REQUESTED",
@@ -661,9 +661,14 @@ export async function submitLeaveRequest(input: {
         },
         tx,
       );
-      return row;
+      return { created: row, approverUserIds };
     }),
   );
+  await Promise.all(approverUserIds.map((userId) => sendPushNotificationToUser(userId, {
+    title: "Pengajuan cuti baru",
+    body: `${created.member.user.name} mengajukan cuti ${day(startDate)} sampai ${day(endDate)}.`,
+    data: { type: "leave_requested", requestId: created.id, linkUrl: `/workspaces/${input.ctx.tenantId}/leave` },
+  })));
   return toSummary(created);
 }
 

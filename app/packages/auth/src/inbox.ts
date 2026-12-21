@@ -65,20 +65,20 @@ export async function notifyWorkspaceApprovers(
     body: string;
     linkUrl: string;
   },
-): Promise<void> {
+): Promise<string[]> {
   const roleRows = await tx.rolePermission.findMany({
     where: { tenantId: input.tenantId, permissionKey: "correction.review" },
     select: { roleId: true },
   });
   const roleIds = roleRows.map((row) => row.roleId);
-  if (roleIds.length === 0) return;
+  if (roleIds.length === 0) return [];
   const assignments = await tx.memberRole.findMany({
     where: {
       tenantId: input.tenantId,
       roleId: { in: roleIds },
       member: { status: "ACTIVE" },
     },
-    select: { memberId: true },
+    select: { memberId: true, member: { select: { userId: true } } },
   });
   const memberIds = [...new Set(assignments.map((row) => row.memberId))].filter(
     (memberId) => memberId !== input.excludeMemberId,
@@ -95,6 +95,9 @@ export async function notifyWorkspaceApprovers(
       }),
     ),
   );
+  return [...new Set(assignments
+    .filter((row) => memberIds.includes(row.memberId))
+    .map((row) => row.member.userId))];
 }
 
 function toSummary(row: {

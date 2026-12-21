@@ -43,11 +43,23 @@ export type MobileSchedule = {
 const NATIONAL_HOLIDAY = /\b(nasional|cuti bersama)\b/i;
 
 /**
- * Kolom jenis libur belum ada di skema, jadi jenis diturunkan dari nama yang
- * ditulis admin ("Libur Nasional ..." / "Cuti Bersama ...").
+ * Kolom jenis libur belum ada di skema. Nama dari daftar resmi nasional
+ * dikenali melalui referensi hari libur pada tahun yang sama.
  */
-export function holidayTypeForName(name: string): "NATIONAL" | "COMPANY" {
-  return NATIONAL_HOLIDAY.test(name) ? "NATIONAL" : "COMPANY";
+export function holidayTypeForName(
+  name: string,
+  date?: string | Date,
+): "NATIONAL" | "COMPANY" {
+  if (NATIONAL_HOLIDAY.test(name)) return "NATIONAL";
+  if (date !== undefined) {
+    const dateKey = typeof date === "string" ? date.slice(0, 10) : dayString(date);
+    const year = Number(dateKey.slice(0, 4));
+    const officialHolidays = nationalHolidaysForYear(year);
+    if (officialHolidays?.some((holiday) => holiday.name === name.trim())) {
+      return "NATIONAL";
+    }
+  }
+  return "COMPANY";
 }
 
 function dayString(date: Date): string {
@@ -125,7 +137,7 @@ export async function getMobileSchedule(input: {
       id: row.id,
       date: dayString(row.date),
       name: row.name,
-      type: holidayTypeForName(row.name),
+      type: holidayTypeForName(row.name, row.date),
     })),
   };
 }

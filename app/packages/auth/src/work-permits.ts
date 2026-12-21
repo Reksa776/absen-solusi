@@ -4,8 +4,8 @@ import { isUuid, withTenant, writeAudit, type TenantContext } from "@absensi/dat
 
 import { assertApprovalActor, resolveApprovalStep } from "./approvals.js";
 import { HttpError } from "./http.js";
-import { createInAppNotification } from "./inbox.js";
-import { sendPushNotificationToMember } from "./push-notifications.js";
+import { createInAppNotification, notifyWorkspaceApprovers } from "./inbox.js";
+import { sendPushNotificationToMember, sendPushNotificationToUser } from "./push-notifications.js";
 import { storePermitProof, type PermitProofInput } from "./permit-proof.js";
 import { parseReportDay } from "./reports.js";
 import { assertWorkspaceReadClaim } from "./workspaces.js";
@@ -207,7 +207,7 @@ export async function submitWorkPermit(input: {
     ? await storePermitProof(id, input.proof)
     : { proofHash: null, proofFileName: null, proofContentType: null };
 
-  const created = await withTenant(input.ctx, (db) =>
+  const { created, approverUserIds } = await withTenant(input.ctx, (db) =>
     db.$transaction(async (tx) => {
       const overlap = await tx.workPermit.findFirst({
         where: {
@@ -237,6 +237,14 @@ export async function submitWorkPermit(input: {
         },
         include: INCLUDE,
       });
+      const approverUserIds = await notifyWorkspaceApprovers(tx, {
+        tenantId: input.ctx.tenantId,
+        excludeMemberId: input.ctx.memberId,
+        type: "PERMIT_REQUESTED",
+        title: "Pengajuan izin baru",
+        body: `${row.member.user.name} mengajukan izin ${permitType} ${day(startDate)} sampai ${day(endDate)}.`,
+        linkUrl: `/workspaces/${input.ctx.tenantId}/permits`,
+      });
       await writeAudit(
         {
           tenantId: input.ctx.tenantId,
@@ -258,9 +266,14 @@ export async function submitWorkPermit(input: {
         },
         tx,
       );
-      return row;
+      return { created: row, approverUserIds };
     }),
   );
+  await Promise.all(approverUserIds.map((userId) => sendPushNotificationToUser(userId, {
+    title: "Pengajuan izin baru",
+    body: `${created.member.user.name} mengajukan izin ${permitType} ${day(startDate)} sampai ${day(endDate)}.`,
+    data: { type: "permit_requested", requestId: created.id, linkUrl: `/workspaces/${input.ctx.tenantId}/permits` },
+  })));
   return toSummary(created);
 }
 
