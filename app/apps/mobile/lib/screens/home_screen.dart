@@ -439,29 +439,53 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         age <= const Duration(hours: 24);
   }
 
-  String get _nextAction {
+  List<({String type, DateTime at, String workMode, String? reason})>
+  get _attendanceEvents {
     final now = DateTime.now().toUtc();
-    final items = <({String type, DateTime at})>[];
+    final items =
+        <({String type, DateTime at, String workMode, String? reason})>[];
     for (final log in _history) {
       final at = log.eventTime;
       final sameDay = _isSameDay(at, now);
       // Sertakan log hari ini dan sesi overnight yang masih relevan (<= 24 jam)
       // agar check-out yang menutup sesi kemarin tetap dihitung sebagai terakhir.
       if (sameDay || _withinActiveWindow(at, now)) {
-        items.add((type: log.type, at: at));
+        items.add((
+          type: log.type,
+          at: at,
+          workMode: log.workMode,
+          reason: log.outOfTownReason,
+        ));
       }
     }
     for (final entry in _pendingEntries) {
       final at = entry.clientCapturedAt.toUtc();
       final sameDay = _isSameDay(at, now);
       if (sameDay || _withinActiveWindow(at, now)) {
-        items.add((type: entry.type, at: at));
+        items.add((
+          type: entry.type,
+          at: at,
+          workMode: entry.workMode,
+          reason: entry.outOfTownReason,
+        ));
       }
     }
-    if (items.isEmpty) return 'CHECK_IN';
     items.sort((left, right) => left.at.compareTo(right.at));
+    return items;
+  }
+
+  String get _nextAction {
+    final items = _attendanceEvents;
+    if (items.isEmpty) return 'CHECK_IN';
     // Sesi terakhir yang sudah keluar membuka siklus presensi berikutnya.
     return items.last.type == 'CHECK_IN' ? 'CHECK_OUT' : 'CHECK_IN';
+  }
+
+  ({String workMode, String? reason})? get _activeSessionMode {
+    final items = _attendanceEvents;
+    if (items.isEmpty || items.last.type != 'CHECK_IN') return null;
+    final latest = items.last;
+    return (workMode: latest.workMode, reason: latest.reason);
   }
 
   double? get _distance {
@@ -582,12 +606,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// Izin GPS diminta saat tombol presensi ditekan, bukan saat aplikasi dibuka.
   Future<void> _startAttendance() async {
     if (_locating || _submitting) return;
-    if (!await _openModeSheet() || !mounted) return;
     final action = _nextAction;
+    if (action == 'CHECK_IN') {
+      if (!await _openModeSheet() || !mounted) return;
+    } else {
+      final session = _activeSessionMode;
+      if (session != null) {
+        setState(() {
+          _workMode = session.workMode == 'OUT_OF_TOWN'
+              ? 'OFFICE'
+              : session.workMode;
+          _outOfTown = session.workMode == 'OUT_OF_TOWN';
+          _outOfTownReason = session.reason ?? '';
+        });
+      }
+    }
     // Waktu asli saat pengguna tap absen (dipakai untuk client_captured_at).
     final capturedAt = DateTime.now().toUtc();
 
-    if (_remoteMode) {
+    if (action == 'CHECK_IN' && _remoteMode) {
       if (_workMode == 'WFC' && _locationNote.length < 3) {
         setState(() => _error = 'Lokasi WFC wajib diisi (min. 3 karakter).');
         return;
@@ -672,7 +709,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             request.status != 'REJECTED' &&
             _isSameDay(request.date, capturedAt),
       );
-      if (remote && !hasRemoteRequestToday) {
+      if (action == 'CHECK_IN' && remote && !hasRemoteRequestToday) {
         final requestKey = createIdempotencyKey();
         try {
           final request = await api.submitWfh(
@@ -1092,8 +1129,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<bool> _openModeSheet() async {
-    var selectedMode =
-        _workMode == 'WFH' || _workMode == 'WFC' ? _workMode : 'OFFICE';
+    var selectedMode = _workMode == 'WFH' || _workMode == 'WFC'
+        ? _workMode
+        : 'OFFICE';
     final remoteReason = TextEditingController(text: _wfhReason);
     final planDraft = WorkPlanDraft(
       location: _locationNote,
@@ -2310,7 +2348,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 child: InkWell(
                   key: const Key('home-mode-select'),
                   borderRadius: BorderRadius.circular(10),
-                  onTap: busy ? null : _openModeSheet,
+                  onTap: busy || action == 'CHECK_OUT' ? null : _openModeSheet,
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 3),
                     child: Row(

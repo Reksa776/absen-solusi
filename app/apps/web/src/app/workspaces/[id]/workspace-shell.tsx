@@ -1,11 +1,12 @@
 "use client";
 
-import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { WorkspaceBreadcrumb, WorkspaceSidebar } from "./workspace-sidebar";
 import type { PendingApprovalCounts } from "@absensi/auth";
+import type { InAppNotificationSummary } from "@absensi/auth";
+import { NotificationDropdown } from "./notification-dropdown";
 
 /**
  * Kerangka workspace: sidebar tetap di desktop, drawer ber-overlay di layar
@@ -18,6 +19,7 @@ export function WorkspaceShell({
   permissions,
   userEmail,
   unreadCount,
+  notifications,
   pendingApprovals,
   todayLabel,
   children,
@@ -28,6 +30,7 @@ export function WorkspaceShell({
   permissions: readonly string[];
   userEmail: string;
   unreadCount: number;
+  notifications: InAppNotificationSummary[];
   pendingApprovals: PendingApprovalCounts;
   todayLabel: string;
   children: ReactNode;
@@ -126,33 +129,11 @@ export function WorkspaceShell({
               <strong>Hari ini</strong>
               {todayLabel}
             </span>
-            <Link
-              href={`/workspaces/${workspaceId}/notifications`}
-              aria-label={`Notifikasi, ${unreadCount} belum dibaca`}
-              className="icon-link"
-            >
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8" />
-                <path d="M13.7 20a2 2 0 0 1-3.4 0" />
-              </svg>
-              {unreadCount > 0 ? (
-                <span className="badge-count" aria-hidden="true">
-                  {unreadCount}
-                </span>
-              ) : (
-                <span className="muted" style={{ fontWeight: 500 }}>
-                  Kotak masuk
-                </span>
-              )}
-            </Link>
+            <NotificationDropdown
+              workspaceId={workspaceId}
+              initialNotifications={notifications}
+              initialUnreadCount={unreadCount}
+            />
           </div>
         </header>
         {children}

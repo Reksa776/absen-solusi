@@ -593,6 +593,136 @@ textarea {
   font-weight: 700;
 }
 
+.notification-dropdown {
+  position: relative;
+}
+
+.notification-dropdown > .icon-link {
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.notification-dropdown-panel {
+  position: absolute;
+  z-index: 80;
+  top: calc(100% + 0.55rem);
+  right: 0;
+  width: min(25rem, calc(100vw - 1.5rem));
+  max-height: min(38rem, calc(100vh - 5rem));
+  overflow-y: auto;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 0.85rem;
+  background: var(--surface);
+  box-shadow: 0 16px 42px rgb(15 23 42 / 18%);
+}
+
+.notification-dropdown-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.15rem 0.1rem 0.65rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.notification-dropdown-head > div {
+  display: grid;
+  gap: 0.12rem;
+}
+
+.notification-dropdown-head strong {
+  color: var(--ink);
+  font-size: 0.92rem;
+}
+
+.notification-dropdown-head span,
+.notification-dropdown-item time {
+  color: var(--muted);
+  font-size: 0.68rem;
+}
+
+.notification-dropdown-item {
+  padding: 0.68rem 0.55rem;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0.45rem;
+}
+
+.notification-dropdown-item--unread {
+  background: #fffdf3;
+}
+
+.notification-dropdown-item-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.6rem;
+}
+
+.notification-dropdown-item-head strong {
+  color: var(--ink);
+  font-size: 0.78rem;
+}
+
+.notification-dropdown-item time {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+}
+
+.notification-dropdown-item p {
+  margin: 0.28rem 0 0.42rem;
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1.45;
+}
+
+.notification-dropdown-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  font-size: 0.7rem;
+}
+
+.notification-dropdown-actions a {
+  color: var(--green-700);
+  font-weight: 700;
+}
+
+.notification-dropdown-actions button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.notification-dropdown-actions span {
+  color: var(--muted);
+}
+
+.notification-dropdown-empty,
+.notification-dropdown-error {
+  margin: 0;
+  padding: 1rem 0.4rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.notification-dropdown-error {
+  color: var(--red-700, #b42318);
+}
+
+.notification-dropdown-footer {
+  display: block;
+  padding: 0.7rem 0.3rem 0.15rem;
+  color: var(--green-700);
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-align: center;
+  text-decoration: none;
+}
+
 /* ---------- Page ---------- */
 
 .page {

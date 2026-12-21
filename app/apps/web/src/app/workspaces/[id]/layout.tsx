@@ -30,7 +30,7 @@ export default async function WorkspaceLayout({
   const { ctx, user, workspaces } = await requirePagePermission();
   if (!ctx || ctx.tenantId !== id) redirect("/workspaces?error=forbidden");
   const [inbox, company, pendingApprovals] = await Promise.all([
-    listMyNotifications({ ctx, limit: 1 }),
+    listMyNotifications({ ctx, limit: 5 }),
     getCompanyProfile({ ctx, workspaceId: id }),
     getPendingApprovalCounts({ ctx, workspaceId: id }),
   ]);
@@ -45,6 +45,7 @@ export default async function WorkspaceLayout({
       permissions={ctx.permissions}
       userEmail={user.email}
       unreadCount={inbox.unreadCount}
+      notifications={inbox.notifications}
       pendingApprovals={pendingApprovals}
       todayLabel={DATE_FORMAT.format(new Date())}
     >
