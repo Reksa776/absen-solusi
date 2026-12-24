@@ -230,6 +230,50 @@ export async function listWorkspaceOvertime(input: {
   return rows.map(toSummary);
 }
 
+export async function editOvertime(input: {
+  ctx: TenantContext;
+  overtimeId: string;
+  body: Record<string, unknown>;
+  ip?: string | null;
+  userAgent?: string | null;
+}): Promise<OvertimeSummary> {
+  assertReview(input.ctx);
+  if (!isUuid(input.overtimeId)) throw new HttpError(400, "INVALID_REQUEST", "Pengajuan lembur tidak valid");
+  const date = parseReportDay(typeof input.body.date === "string" ? input.body.date : "", "date");
+  if (date.getTime() > startOfUtcDay(new Date()).getTime()) {
+    throw new HttpError(400, "INVALID_DATE", "Lembur tidak boleh di masa depan");
+  }
+  const startTime = parseTime(input.body.startTime, "startTime");
+  const endTime = parseTime(input.body.endTime, "endTime");
+  const durationMinutes = minutes(endTime) - minutes(startTime);
+  if (durationMinutes <= 0 || durationMinutes > 720) throw new HttpError(400, "INVALID_DURATION", "Durasi lembur 1-720 menit");
+  const reason = typeof input.body.reason === "string" ? input.body.reason.trim() : "";
+  if (reason.length < OVERTIME_REASON_MIN_LENGTH || reason.length > OVERTIME_REASON_MAX_LENGTH) {
+    throw new HttpError(400, "INVALID_REASON", "Alasan lembur 10-1000 karakter");
+  }
+  const row = await withTenant(input.ctx, (db) => db.$transaction(async (tx) => {
+    const existing = await tx.overtimeRequest.findFirst({ where: { id: input.overtimeId } });
+    if (!existing) throw new HttpError(404, "OVERTIME_NOT_FOUND", "Pengajuan lembur tidak ditemukan");
+    const resolved = await resolveApprovalStep(tx, input.ctx.tenantId, "OVERTIME", existing.currentApprovalLevel);
+    if (resolved?.step) assertApprovalActor({ ctx: input.ctx, step: resolved.step });
+    const changed = await tx.overtimeRequest.updateMany({
+      where: { id: existing.id, status: "PENDING", currentApprovalLevel: existing.currentApprovalLevel },
+      data: { date, startTime, endTime, durationMinutes, reason },
+    });
+    if (changed.count !== 1) throw new HttpError(409, "ALREADY_REVIEWED", "Pengajuan sudah direview");
+    await writeAudit({
+      tenantId: input.ctx.tenantId, actorType: "USER", actorUserId: input.ctx.userId,
+      actorMemberId: input.ctx.memberId, action: "overtime.edit", resourceType: "overtime_request",
+      resourceId: existing.id, metadata: { date: input.body.date, durationMinutes },
+      ip: input.ip ?? null, userAgent: input.userAgent ?? null,
+    }, tx);
+    return tx.overtimeRequest.findFirstOrThrow({
+      where: { id: existing.id }, include: { member: { include: { user: { select: { name: true } } } } },
+    });
+  }));
+  return toSummary(row);
+}
+
 export async function reviewOvertime(input: {
   ctx: TenantContext;
   overtimeId: string;

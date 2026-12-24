@@ -21,6 +21,17 @@ function validDay(value: string | undefined): value is string {
   return value !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(value);
 }
 
+function DateCount({ count, dates }: { count: number; dates: readonly string[] }) {
+  return (
+    <details className="attendance-date-count">
+      <summary className="num">{count}</summary>
+      {dates.length ? (
+        <ul>{dates.map((date, index) => <li key={`${date}-${index}`}>{date}</li>)}</ul>
+      ) : <span className="cell-sub">Tidak ada tanggal</span>}
+    </details>
+  );
+}
+
 export default async function AttendanceSummaryPage({
   params,
   searchParams,
@@ -54,16 +65,17 @@ export default async function AttendanceSummaryPage({
   const currentQuery = `startDate=${startDate}&endDate=${endDate}`;
 
   const metrics = [
-    ["Hadir", summary.totals.presentDays, "hari"],
-    ["Tepat waktu", summary.totals.onTimeDays, "hari"],
-    ["Terlambat", summary.totals.lateMinutes, "menit"],
-    ["Pulang cepat", summary.totals.earlyLeaveDays, "hari"],
-    ["Izin", summary.totals.permitDays, "hari"],
-    ["Cuti", summary.totals.leaveDays, "hari"],
-    ["WFH", summary.totals.wfhDays, "hari"],
-    ["WFC", summary.totals.wfcDays, "hari"],
-    ["Luar kota", summary.totals.outOfTownDays, "hari"],
-    ["Alpa", summary.totals.absentDays, "hari"],
+    ["Hadir", summary.totals.presentDays, "hari", [] as string[]],
+    ["Tepat waktu", summary.totals.onTimeDays, "hari", [] as string[]],
+    ["Terlambat", summary.totals.lateMinutes, "menit", [] as string[]],
+    ["Pulang cepat", summary.totals.earlyLeaveDays, "hari", [] as string[]],
+    ["Izin", summary.totals.permitDays, "hari", [...new Set(summary.members.flatMap((member) => member.detailDates.permit))]],
+    ["Cuti", summary.totals.leaveDays, "hari", [...new Set(summary.members.flatMap((member) => member.detailDates.leave))]],
+    ["WFH", summary.totals.wfhDays, "hari", [...new Set(summary.members.flatMap((member) => member.detailDates.wfh))]],
+    ["WFC", summary.totals.wfcDays, "hari", [...new Set(summary.members.flatMap((member) => member.detailDates.wfc))]],
+    ["Luar kota", summary.totals.outOfTownDays, "hari", [...new Set(summary.members.flatMap((member) => member.detailDates.outOfTown))]],
+    ["Alpa", summary.totals.absentDays, "hari", [...new Set(summary.members.flatMap((member) => member.detailDates.absent))]],
+    ["Kunjungan client", summary.totals.clientVisitCount, "kunjungan", [...new Set(summary.members.flatMap((member) => member.detailDates.clientVisits))]],
   ] as const;
 
   return (
@@ -91,10 +103,12 @@ export default async function AttendanceSummaryPage({
       </div>
 
       <div className="kpi-grid">
-        {metrics.map(([label, value, unit]) => (
+        {metrics.map(([label, value, unit, dates]) => (
           <div className="kpi" key={label}>
             <div className="kpi-label">{label}</div>
-            <div className="kpi-value num">{value}</div>
+            {dates.length > 0 || ["Izin", "Cuti", "WFH", "WFC", "Luar kota", "Alpa", "Kunjungan client"].includes(label) ? (
+              <div className="kpi-value"><DateCount count={value} dates={dates} /></div>
+            ) : <div className="kpi-value num">{value}</div>}
             <div className="kpi-foot">{unit}</div>
           </div>
         ))}
@@ -131,7 +145,8 @@ export default async function AttendanceSummaryPage({
           <div>
             <h2 className="section-title">Rekap per karyawan</h2>
             <p className="section-note">
-              Cut-off fleksibel, termasuk periode lintas bulan untuk penggajian.
+              Klik angka izin, cuti, WFH, WFC, luar kota, alpa, atau kunjungan untuk melihat tanggalnya.{" "}
+              <Link href={`/workspaces/${id}/client-visits/logs`}>Buka riwayat kunjungan client</Link>.
             </p>
           </div>
         </div>
@@ -139,7 +154,7 @@ export default async function AttendanceSummaryPage({
           <table className="data">
             <thead>
               <tr>
-                {["Karyawan", "Hadir", "Tepat waktu", "Terlambat", "Pulang cepat", "Izin", "Cuti", "WFH", "WFC", "Luar kota", "Alpa"].map(
+                {["Karyawan", "Hadir", "Tepat waktu", "Terlambat", "Pulang cepat", "Izin", "Cuti", "WFH", "WFC", "Luar kota", "Alpa", "Kunjungan client"].map(
                   (label) => (
                     <th key={label}>{label}</th>
                   ),
@@ -157,17 +172,18 @@ export default async function AttendanceSummaryPage({
                   <td className="num">{member.onTimeDays}</td>
                   <td className="num">{member.lateMinutes} m</td>
                   <td className="num">{member.earlyLeaveDays}</td>
-                  <td className="num">{member.permitDays}</td>
-                  <td className="num">{member.leaveDays}</td>
-                  <td className="num">{member.wfhDays}</td>
-                  <td className="num">{member.wfcDays}</td>
-                  <td className="num">{member.outOfTownDays}</td>
-                  <td className="num">{member.absentDays}</td>
+                  <td><DateCount count={member.permitDays} dates={member.detailDates.permit} /></td>
+                  <td><DateCount count={member.leaveDays} dates={member.detailDates.leave} /></td>
+                  <td><DateCount count={member.wfhDays} dates={member.detailDates.wfh} /></td>
+                  <td><DateCount count={member.wfcDays} dates={member.detailDates.wfc} /></td>
+                  <td><DateCount count={member.outOfTownDays} dates={member.detailDates.outOfTown} /></td>
+                  <td><DateCount count={member.absentDays} dates={member.detailDates.absent} /></td>
+                  <td><DateCount count={member.clientVisitCount} dates={member.detailDates.clientVisits} /></td>
                 </tr>
               ))}
               {summary.members.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="empty">
+                  <td colSpan={12} className="empty">
                     Belum ada karyawan aktif pada periode ini.
                   </td>
                 </tr>

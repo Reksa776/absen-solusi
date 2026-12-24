@@ -56,6 +56,32 @@ export function RequestReview({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [editing, setEditing] = useState<ReviewRequestRow | null>(null);
+
+  async function saveEdit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editing) return;
+    const data = new FormData(event.currentTarget);
+    setBusyId(editing.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const token = await csrfToken();
+      const response = await fetch(`/api/overtime/${editing.id}`, {
+        method: "PATCH", credentials: "same-origin",
+        headers: { "content-type": "application/json", "x-csrf-token": token },
+        body: JSON.stringify({ action: "EDIT", date: data.get("date"), startTime: data.get("startTime"),
+          endTime: data.get("endTime"), reason: data.get("reason") }),
+      });
+      const body = (await response.json().catch(() => ({}))) as { error?: { message?: string } };
+      if (!response.ok) throw new Error(body.error?.message ?? "Perubahan gagal disimpan.");
+      setEditing(null);
+      setNotice("Pengajuan lembur diperbarui.");
+      router.refresh();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Tidak dapat menghubungi server.");
+    } finally { setBusyId(null); }
+  }
 
   async function review(id: string, action: "APPROVE" | "REJECT") {
     let rejectionReason: string | undefined;
@@ -105,6 +131,21 @@ export function RequestReview({
         <p role="status" className="notice">
           {notice}
         </p>
+      ) : null}
+      {editing ? (
+        <form className="form-card" onSubmit={(event) => void saveEdit(event)}>
+          <h2 className="section-title">Edit lembur · {editing.memberName}</h2>
+          <div className="form-grid">
+            <label className="field">Tanggal<input type="date" name="date" defaultValue={editing.date} required /></label>
+            <label className="field">Mulai<input type="time" name="startTime" defaultValue={editing.startTime} required /></label>
+            <label className="field">Selesai<input type="time" name="endTime" defaultValue={editing.endTime} required /></label>
+            <label className="field field--wide">Alasan<textarea name="reason" defaultValue={editing.reason} minLength={10} maxLength={1000} required /></label>
+          </div>
+          <div className="btn-row">
+            <button className="btn btn--primary" disabled={busyId !== null}>Simpan</button>
+            <button type="button" className="btn btn--secondary" onClick={() => setEditing(null)}>Batal</button>
+          </div>
+        </form>
       ) : null}
       <div className="table-wrap">
         <div className="table-head">
@@ -157,6 +198,9 @@ export function RequestReview({
                   <td className="nowrap">
                     {canReview && row.status === "PENDING" ? (
                       <div className="btn-row">
+                        {kind === "overtime" ? (
+                          <button type="button" className="btn btn--secondary btn--sm" onClick={() => setEditing(row)} disabled={busyId === row.id}>Edit</button>
+                        ) : null}
                         <button
                           type="button"
                           className="btn btn--primary btn--sm"

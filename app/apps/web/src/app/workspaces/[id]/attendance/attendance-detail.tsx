@@ -29,6 +29,7 @@ export type AttendanceDetailRecord = {
   userAgent: string | null;
   faceVerified: boolean;
   isSuspicious: boolean;
+  lateSeconds: number;
 };
 
 export type AttendanceDetailGroup = {

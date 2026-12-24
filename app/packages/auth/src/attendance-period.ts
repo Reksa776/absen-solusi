@@ -33,6 +33,16 @@ export type AttendancePeriodMember = {
   wfcDays: number;
   outOfTownDays: number;
   absentDays: number;
+  clientVisitCount: number;
+  detailDates: {
+    permit: string[];
+    leave: string[];
+    wfh: string[];
+    wfc: string[];
+    outOfTown: string[];
+    absent: string[];
+    clientVisits: string[];
+  };
 };
 
 export type AttendancePeriodTotals = Omit<
@@ -43,6 +53,7 @@ export type AttendancePeriodTotals = Omit<
   | "positionName"
   | "workPatternLabel"
   | "scheduledDays"
+  | "detailDates"
 >;
 
 export type AttendancePeriodSummary = {
@@ -105,6 +116,7 @@ function emptyTotals(): AttendancePeriodTotals {
     wfcDays: 0,
     outOfTownDays: 0,
     absentDays: 0,
+    clientVisitCount: 0,
   };
 }
 
@@ -143,6 +155,7 @@ export async function getAttendancePeriodSummary(
       remoteRequests,
       permits,
       workspace,
+      visitLogs,
     ] = await Promise.all([
         db.workspaceMember.findMany({
           where: {
@@ -210,6 +223,17 @@ export async function getAttendancePeriodSummary(
             companyProfile: { select: { legalName: true } },
           },
         }),
+        db.clientVisitLog.findMany({
+          where: {
+            OR: [
+              { clientCapturedAt: { gte: addDays(start, -1), lt: addDays(endExclusive, 1) } },
+              { clientCapturedAt: null, timestampServer: { gte: addDays(start, -1), lt: addDays(endExclusive, 1) } },
+            ],
+            ...(input.memberId ? { memberId: input.memberId } : {}),
+          },
+          select: { id: true, scheduleId: true, memberId: true, clientCapturedAt: true, timestampServer: true },
+          orderBy: [{ timestampServer: "asc" }, { id: "asc" }],
+        }),
       ]);
 
     const today = dayKeyToDate(
@@ -262,6 +286,13 @@ export async function getAttendancePeriodSummary(
       dates.push(cursor);
     }
 
+    const visitsByMember = new Map<string, typeof visitLogs>();
+    for (const visit of visitLogs) {
+      const list = visitsByMember.get(visit.memberId) ?? [];
+      list.push(visit);
+      visitsByMember.set(visit.memberId, list);
+    }
+
     const result = members.map((member) => {
       const pattern = patternIndex.get(member.id);
       const workdays = pattern
@@ -276,11 +307,23 @@ export async function getAttendancePeriodSummary(
           ? `${pattern.workPatternName} (${workdays} hari kerja, ${7 - workdays} jadwal libur)`
           : null,
         scheduledDays: 0,
+        detailDates: { permit: [], leave: [], wfh: [], wfc: [], outOfTown: [], absent: [], clientVisits: [] },
         ...emptyTotals(),
       };
       const leaveDates = leaveByMember.get(member.id) ?? new Set<string>();
       const permitDates = permitByMember.get(member.id) ?? new Set<string>();
       const remoteDates = remoteByMember.get(member.id) ?? new Map<string, string>();
+      const timezone = pattern?.timezone ?? office?.timezone ?? "UTC";
+      const seenVisits = new Set<string>();
+      for (const visit of visitsByMember.get(member.id) ?? []) {
+        const visitDate = zonedDateKey(visit.clientCapturedAt ?? visit.timestampServer, timezone);
+        if (visitDate < dayKey(start) || visitDate > dayKey(end)) continue;
+        const visitKey = visit.scheduleId ?? visit.id;
+        if (seenVisits.has(visitKey)) continue;
+        seenVisits.add(visitKey);
+        summary.clientVisitCount += 1;
+        summary.detailDates.clientVisits.push(visitDate);
+      }
 
       for (const date of dates) {
         if (date.getTime() > today.getTime()) continue;
@@ -318,6 +361,7 @@ export async function getAttendancePeriodSummary(
           }
           if (entry.workMode === "OUT_OF_TOWN" && entry.approved) {
             summary.outOfTownDays += 1;
+            summary.detailDates.outOfTown.push(key);
           }
           continue;
         }
@@ -326,14 +370,19 @@ export async function getAttendancePeriodSummary(
         const remoteMode = remoteDates.get(key);
         if (leaveDates.has(key)) {
           summary.leaveDays += 1;
+          summary.detailDates.leave.push(key);
         } else if (remoteMode === "WFH") {
           summary.wfhDays += 1;
+          summary.detailDates.wfh.push(key);
         } else if (remoteMode === "WFC") {
           summary.wfcDays += 1;
+          summary.detailDates.wfc.push(key);
         } else if (permitDates.has(key)) {
           summary.permitDays += 1;
+          summary.detailDates.permit.push(key);
         } else {
           summary.absentDays += 1;
+          summary.detailDates.absent.push(key);
         }
       }
       return summary;
@@ -350,6 +399,7 @@ export async function getAttendancePeriodSummary(
       acc.wfcDays += member.wfcDays;
       acc.outOfTownDays += member.outOfTownDays;
       acc.absentDays += member.absentDays;
+      acc.clientVisitCount += member.clientVisitCount;
       return acc;
     }, emptyTotals());
 

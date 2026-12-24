@@ -617,22 +617,28 @@ class _ClientVisitsScreenState extends State<ClientVisitsScreen>
               _scheduleCard(schedule),
               const SizedBox(height: 10),
             ],
-          if (day.history.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            const Text(
-              'Riwayat kunjungan',
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w800,
-                color: AppColors.ink,
-              ),
+          const SizedBox(height: 12),
+          const Text(
+            'Riwayat kunjungan',
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+              color: AppColors.ink,
             ),
-            const SizedBox(height: 8),
-            for (final schedule in day.history) ...[
-              _historyCard(schedule),
+          ),
+          const SizedBox(height: 3),
+          const Text(
+            'Aktivitas check-in, check-out, dan kunjungan manual terbaru.',
+            style: TextStyle(fontSize: 11.5, color: AppColors.muted),
+          ),
+          const SizedBox(height: 8),
+          if (day.visitLogs.isEmpty)
+            _empty('Belum ada riwayat kunjungan client.')
+          else
+            for (final log in day.visitLogs) ...[
+              _visitLogCard(log),
               const SizedBox(height: 8),
             ],
-          ],
         ],
       ],
     );
@@ -1151,7 +1157,25 @@ class _ClientVisitsScreenState extends State<ClientVisitsScreen>
     );
   }
 
-  Widget _historyCard(ClientVisitSchedule schedule) {
+  Widget _visitLogCard(ClientVisitLog log) {
+    final eventLabel = switch (log.type) {
+      'CHECK_IN' => 'Check-in',
+      'CHECK_OUT' => 'Check-out',
+      'AD_HOC' => 'Kunjungan manual',
+      _ => 'Aktivitas kunjungan',
+    };
+    final statusLabel = switch (log.validationStatus) {
+      'VALID' => 'Valid',
+      'OUT_OF_RADIUS' => 'Di luar radius',
+      'VOID' => 'Dibatalkan',
+      _ => log.validationStatus,
+    };
+    final badgeStatus = switch (log.validationStatus) {
+      'VALID' => 'COMPLETED',
+      'OUT_OF_RADIUS' => 'IN_PROGRESS',
+      'VOID' => 'CANCELLED',
+      _ => log.validationStatus,
+    };
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -1171,28 +1195,53 @@ class _ClientVisitsScreenState extends State<ClientVisitsScreen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  schedule.clientName,
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.ink,
-                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        log.clientName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.ink,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    _badge(statusLabel, badgeStatus),
+                  ],
                 ),
+                const SizedBox(height: 4),
                 Text(
-                  '${_date(schedule.scheduledDate)} • '
-                  '${schedule.checkIn == null ? 'tidak check-in' : _time(schedule.checkIn!.eventTime)}'
-                  '${schedule.checkOut?.durationMinutes == null ? '' : ' • ${schedule.checkOut!.durationMinutes} menit'}',
+                  '$eventLabel • ${_date(log.eventTime)} ${_time(log.eventTime)}',
                   style: const TextStyle(
                     fontSize: 10.5,
                     color: AppColors.muted,
                     fontFeatures: tabularFigures,
                   ),
                 ),
+                if (log.notes?.trim().isNotEmpty == true)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 3),
+                    child: Text(
+                      log.notes!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11, color: AppColors.ink),
+                    ),
+                  ),
+                if (log.address?.trim().isNotEmpty == true)
+                  Text(
+                    log.address!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 10.5, color: AppColors.muted),
+                  ),
               ],
             ),
           ),
-          _badge(schedule.statusLabel, schedule.visitStatus),
         ],
       ),
     );

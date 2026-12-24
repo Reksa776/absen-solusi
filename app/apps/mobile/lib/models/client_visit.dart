@@ -16,6 +16,7 @@ class ClientVisitLog {
     this.photoUrl,
     this.notes,
     this.durationMinutes,
+    this.address,
   });
 
   factory ClientVisitLog.fromJson(Map<String, dynamic> json) {
@@ -38,6 +39,7 @@ class ClientVisitLog {
       photoUrl: json['photoUrl'] as String?,
       notes: json['notes'] as String?,
       durationMinutes: json['durationMinutes'] as int?,
+      address: json['address'] as String?,
     );
   }
 
@@ -57,6 +59,7 @@ class ClientVisitLog {
   final String? photoUrl;
   final String? notes;
   final int? durationMinutes;
+  final String? address;
 
   bool get isCheckIn => type == 'CHECK_IN';
   bool get hasPhoto => photoUrl != null;
@@ -152,6 +155,7 @@ class ClientVisitDay {
     required this.date,
     required this.schedules,
     required this.history,
+    this.visitLogs = const [],
   });
 
   factory ClientVisitDay.fromJson(Map<String, dynamic> json) {
@@ -165,12 +169,17 @@ class ClientVisitDay {
           .whereType<Map<String, dynamic>>()
           .map(ClientVisitSchedule.fromJson)
           .toList(growable: false),
+      visitLogs: (json['visitLogs'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(ClientVisitLog.fromJson)
+          .toList(growable: false),
     );
   }
 
   final String date;
   final List<ClientVisitSchedule> schedules;
   final List<ClientVisitSchedule> history;
+  final List<ClientVisitLog> visitLogs;
 }
 
 class WorkProjection {

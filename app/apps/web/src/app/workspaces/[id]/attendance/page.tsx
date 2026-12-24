@@ -1,23 +1,36 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
-import { listAttendanceRecords, listWorkspaceMembers } from "@absensi/auth";
+import { getAttendancePeriodSummary, listAttendanceRecords, listWorkspaceMembers } from "@absensi/auth";
 
 import {
   workModeBadgeClass,
   workModeLabel,
 } from "@/components/work-plan-panel";
 import { requirePagePermission } from "@/lib/page-auth";
+import { dateKeyAtTimeZone } from "@/lib/time-zone";
 import { AttendanceDetail, type AttendanceDetailGroup } from "./attendance-detail";
 
 export const dynamic = "force-dynamic";
 
-function time(value: string): string {
+function time(value: string, timeZone: string): string {
   return new Intl.DateTimeFormat("id-ID", {
+    timeZone,
     hour: "2-digit",
     minute: "2-digit",
     hour12: false,
   }).format(new Date(value));
+}
+
+function lateDuration(totalSeconds: number): string {
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  return [
+    ...(hours > 0 ? [`${hours} jam`] : []),
+    ...(minutes > 0 ? [`${minutes} menit`] : []),
+    ...(seconds > 0 || (hours === 0 && minutes === 0) ? [`${seconds} detik`] : []),
+  ].join(" ");
 }
 
 export default async function DailyAttendancePage({
@@ -31,8 +44,8 @@ export default async function DailyAttendancePage({
   const query = await searchParams;
   const { ctx } = await requirePagePermission("attendance.read");
   if (!ctx || ctx.tenantId !== id) redirect("/workspaces?error=forbidden");
-  const date = query.date ?? new Date().toISOString().slice(0, 10);
-  const [records, members] = await Promise.all([
+  const date = query.date || dateKeyAtTimeZone();
+  const [records, members, daySummary] = await Promise.all([
     listAttendanceRecords({
       ctx,
       workspaceId: id,
@@ -44,6 +57,7 @@ export default async function DailyAttendancePage({
     ctx.permissions.includes("member.read")
       ? listWorkspaceMembers({ ctx, workspaceId: id, limit: 100 })
       : Promise.resolve({ members: [] }),
+    getAttendancePeriodSummary({ ctx, workspaceId: id, startDate: date, endDate: date }),
   ]);
 
   const groups = new Map<string, AttendanceDetailGroup>();
@@ -62,7 +76,20 @@ export default async function DailyAttendancePage({
     if (row.type === "CHECK_OUT" && !group.checkOut) group.checkOut = row;
     groups.set(row.memberId, group);
   }
-  const rows = [...groups.values()];
+  const today = dateKeyAtTimeZone(new Date(), daySummary.timezone ?? "Asia/Jakarta");
+  const summaries = new Map(daySummary.members.map((member) => [member.memberId, member]));
+  const emailById = new Map(members.members.map((member) => [member.id, member.user.email]));
+  const rows = (query.workMode
+    ? [...groups.values()]
+    : daySummary.members.map((member) => groups.get(member.memberId) ?? ({
+        memberId: member.memberId,
+        memberName: member.name,
+        memberEmail: emailById.get(member.memberId) ?? "",
+        divisionName: member.divisionName,
+        checkIn: null,
+        checkOut: null,
+      } satisfies AttendanceDetailGroup)))
+    .filter((row) => !query.memberId || row.memberId === query.memberId);
   const checkedIn = rows.filter((row) => row.checkIn !== null).length;
   const checkedOut = rows.filter((row) => row.checkOut !== null).length;
 
@@ -73,8 +100,9 @@ export default async function DailyAttendancePage({
           <p className="eyebrow">Kehadiran</p>
           <h1 className="page-title">Kehadiran harian</h1>
           <p className="page-subtitle">
-            <span className="num">{checkedIn}</span> karyawan masuk ·{" "}
-            <span className="num">{checkedOut}</span> sudah pulang pada {date}.
+            <span className="num">{checkedIn}</span> masuk ·{" "}
+            <span className="num">{checkedOut}</span> pulang ·{" "}
+            <span className="num">{rows.filter((row) => !row.checkIn && (summaries.get(row.memberId)?.absentDays ?? 0) > 0).length}</span> belum absen pada {date}.
           </p>
         </div>
         <div className="btn-row">
@@ -156,8 +184,26 @@ export default async function DailyAttendancePage({
                       <span className="cell-title">{row.memberName}</span>
                       <span className="cell-sub">{row.divisionName ?? row.memberEmail}</span>
                     </td>
-                    <td className="mono nowrap">{row.checkIn ? time(row.checkIn.clientCapturedAt ?? row.checkIn.timestampServer) : "—"}</td>
-                    <td className="mono nowrap">{row.checkOut ? time(row.checkOut.clientCapturedAt ?? row.checkOut.timestampServer) : "—"}</td>
+                    <td className="mono nowrap">
+                      {row.checkIn ? (
+                        <>
+                          <span className="cell-title mono">
+                            {time(row.checkIn.clientCapturedAt ?? row.checkIn.timestampServer, daySummary.timezone ?? "Asia/Jakarta")}
+                          </span>
+                          {row.checkIn.lateSeconds > 0 ? (
+                            <span className="cell-sub">
+                              <span
+                                className="badge badge--yellow"
+                                title={`Terlambat ${lateDuration(row.checkIn.lateSeconds)}`}
+                              >
+                                Telat {lateDuration(row.checkIn.lateSeconds)}
+                              </span>
+                            </span>
+                          ) : null}
+                        </>
+                      ) : "—"}
+                    </td>
+                    <td className="mono nowrap">{row.checkOut ? time(row.checkOut.clientCapturedAt ?? row.checkOut.timestampServer, daySummary.timezone ?? "Asia/Jakarta") : "—"}</td>
                     <td>
                       <span className="cell-title">{primary?.officeName ?? "Tanpa kantor"}</span>
                       <span className="cell-sub mono">
@@ -185,7 +231,7 @@ export default async function DailyAttendancePage({
                             ? "badge badge--green"
                             : primary?.approvalStatus === "REJECTED"
                               ? "badge badge--red"
-                              : "badge badge--yellow"
+                              : primary ? "badge badge--yellow" : "badge badge--neutral"
                         }
                       >
                         {primary
@@ -194,11 +240,23 @@ export default async function DailyAttendancePage({
                             : primary.approvalStatus === "REJECTED"
                               ? "Ditolak"
                               : "Menunggu"
-                          : "—"}
+                          : summaries.get(row.memberId)?.leaveDays
+                            ? "Cuti"
+                            : summaries.get(row.memberId)?.permitDays
+                              ? "Izin"
+                              : summaries.get(row.memberId)?.wfhDays
+                                ? "WFH"
+                                : summaries.get(row.memberId)?.wfcDays
+                                  ? "WFC"
+                                  : summaries.get(row.memberId)?.outOfTownDays
+                                    ? "Luar kota"
+                                    : summaries.get(row.memberId)?.absentDays
+                                      ? date === today ? "Belum absen" : "Alpa"
+                                      : "Libur"}
                       </span>
                     </td>
                     <td>
-                      <AttendanceDetail group={row} />
+                      {primary ? <AttendanceDetail group={row} /> : "—"}
                     </td>
                   </tr>
                 );

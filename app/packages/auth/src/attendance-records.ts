@@ -12,6 +12,14 @@ import { HttpError } from "./http.js";
 import { createInAppNotification } from "./inbox.js";
 import { reviewOutOfTownAttendance } from "./attendance-review.js";
 import { assertWorkspaceReadClaim } from "./workspaces.js";
+import {
+  createWorkPatternRuleIndex,
+  isOvernightPattern,
+  isScheduledWorkday,
+  timeToMinutes,
+  workPatternRuleFor,
+  zonedMinutesOfDay,
+} from "./work-pattern-schedule.js";
 
 const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const RECORD_TYPES = ["CHECK_IN", "CHECK_OUT"] as const;
@@ -63,6 +71,7 @@ export type AttendanceRecordSummary = {
   deviceInfo: string | null;
   userAgent: string | null;
   rejectionReason: string | null;
+  lateSeconds: number;
 };
 
 const RECORD_INCLUDE = {
@@ -72,7 +81,7 @@ const RECORD_INCLUDE = {
       division: { select: { name: true } },
     },
   },
-  office: { select: { name: true } },
+  office: { select: { name: true, timezone: true, workStart: true } },
   workPlan: {
     include: {
       items: { orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] },
@@ -170,7 +179,22 @@ function toRecord(row: AttendanceRecordRow): AttendanceRecordSummary {
     deviceInfo: row.deviceInfo,
     userAgent: row.userAgent,
     rejectionReason: row.rejectionReason,
+    lateSeconds: 0,
   };
+}
+
+function zonedSecondsOfDay(date: Date, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    hourCycle: "h23",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  }).formatToParts(date);
+  const hour = Number(parts.find((part) => part.type === "hour")?.value ?? "0");
+  const minute = Number(parts.find((part) => part.type === "minute")?.value ?? "0");
+  const second = Number(parts.find((part) => part.type === "second")?.value ?? "0");
+  return hour * 3600 + minute * 60 + second;
 }
 
 type AttendanceRecordFilters = {
@@ -233,15 +257,62 @@ export async function listAttendanceRecords(input: {
 }): Promise<AttendanceRecordSummary[]> {
   const where = recordWhere(input);
   const limit = Math.min(Math.max(Number(input.limit ?? 200), 1), 500);
-  const rows = await withTenant(input.ctx, (db) =>
-    db.attendanceLog.findMany({
-      where,
-      include: RECORD_INCLUDE,
-      orderBy: [{ timestampServer: "desc" }, { id: "desc" }],
-      take: limit,
-    }),
+  const { rows, assignments, attendanceSetting } = await withTenant(input.ctx, async (db) => {
+    const [attendanceRows, patternAssignments, setting] = await Promise.all([
+      db.attendanceLog.findMany({
+        where,
+        include: RECORD_INCLUDE,
+        orderBy: [{ timestampServer: "desc" }, { id: "desc" }],
+        take: limit,
+      }),
+      db.workPatternAssignment.findMany({
+        include: { workPattern: { include: { days: true } } },
+      }),
+      db.attendanceSetting.findFirst(),
+    ]);
+    return { rows: attendanceRows, assignments: patternAssignments, attendanceSetting: setting };
+  });
+  const patternIndex = createWorkPatternRuleIndex(
+    assignments.map((assignment) => ({
+      memberId: assignment.memberId,
+      workPattern: assignment.workPattern,
+    })),
   );
-  return rows.map(toRecord);
+  return rows.map((row) => {
+    const summary = toRecord(row);
+    if (row.type !== "CHECK_IN") return summary;
+    const eventTime = row.clientCapturedAt ?? row.timestampServer;
+    const rule = workPatternRuleFor(patternIndex, row.memberId, row.workDate);
+    const timezone = rule?.timezone ?? row.office?.timezone ?? "UTC";
+    const isWorkday = rule
+      ? rule.isWorkday
+      : Boolean(row.office) && isScheduledWorkday(null, row.workDate.getUTCDay());
+    if (!isWorkday) return summary;
+    let lateSeconds = 0;
+    if (rule) {
+      let actualSeconds = zonedSecondsOfDay(eventTime, timezone);
+      if (
+        isOvernightPattern(rule.startTime, rule.endTime) &&
+        actualSeconds < timeToMinutes(rule.endTime) * 60
+      ) {
+        actualSeconds += 24 * 60 * 60;
+      }
+      lateSeconds = Math.max(
+        0,
+        actualSeconds - (timeToMinutes(rule.startTime) + rule.lateToleranceMinutes) * 60,
+      );
+    } else if (row.office) {
+      lateSeconds = Math.max(
+        0,
+        zonedMinutesOfDay(eventTime, timezone) * 60 +
+          new Date(eventTime).getUTCSeconds() -
+          (timeToMinutes(row.office.workStart) +
+            (attendanceSetting?.defaultLateToleranceMinutes ?? 15)) *
+            60,
+      );
+    }
+    return { ...summary, lateSeconds };
+  });
 }
 
 export function attendanceRecordsToCsv(rows: AttendanceRecordSummary[]): string {

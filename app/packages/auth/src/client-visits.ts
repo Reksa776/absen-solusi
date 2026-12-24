@@ -787,11 +787,12 @@ export async function listMyClientVisits(input: {
   date: string;
   schedules: ClientVisitScheduleSummary[];
   history: ClientVisitScheduleSummary[];
+  visitLogs: ClientVisitLogSummary[];
 }> {
   const date = input.date
     ? parseReportDay(input.date, "date")
     : parseReportDay(dayKey(input.now ?? new Date()), "date");
-  const [schedules, history] = await withTenant(input.ctx, (db) =>
+  const [schedules, history, visitLogs] = await withTenant(input.ctx, (db) =>
     Promise.all([
       db.clientVisitSchedule.findMany({
         where: { memberId: input.ctx.memberId, scheduledDate: date },
@@ -804,6 +805,12 @@ export async function listMyClientVisits(input: {
         orderBy: [{ scheduledDate: "desc" }, { plannedStartTime: "desc" }],
         take: 40,
       }),
+      db.clientVisitLog.findMany({
+        where: { memberId: input.ctx.memberId },
+        include: LOG_INCLUDE,
+        orderBy: [{ timestampServer: "desc" }, { id: "desc" }],
+        take: 100,
+      }),
     ]),
   );
   const today = dayKey(input.now ?? new Date());
@@ -811,6 +818,12 @@ export async function listMyClientVisits(input: {
     date: dayKey(date),
     schedules: schedules.map((row) => toSchedule(row as unknown as ScheduleRow, today)),
     history: history.map((row) => toSchedule(row as unknown as ScheduleRow, today)),
+    visitLogs: visitLogs
+      .sort((left, right) =>
+        (right.clientCapturedAt ?? right.timestampServer).getTime() -
+        (left.clientCapturedAt ?? left.timestampServer).getTime(),
+      )
+      .map(toLog),
   };
 }
 

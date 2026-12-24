@@ -83,10 +83,38 @@ export function MemberCreateForm({
   const editing = Boolean(memberId);
   const [sameAddress, setSameAddress] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [readingIdentity, setReadingIdentity] = useState(false);
+  const [identityNotice, setIdentityNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   function set(field: string, value: string) {
     setForm((current) => ({ ...current, [field]: value }));
+  }
+
+  async function readIdentity(file: File) {
+    setIdentityNotice(null);
+    if (file.size > 5 * 1024 * 1024) {
+      setIdentityNotice("Gambar KTP maksimal 5 MB.");
+      return;
+    }
+    setReadingIdentity(true);
+    try {
+      const token = await csrfToken();
+      const data = new FormData();
+      data.set("image", file);
+      const response = await fetch(`/api/workspaces/${workspaceId}/members/identity/ocr`, {
+        method: "POST", credentials: "same-origin", headers: { "x-csrf-token": token }, body: data,
+      });
+      const body = (await response.json().catch(() => ({}))) as { fields?: Record<string, string>; error?: { message?: string } };
+      if (!response.ok) throw new Error(body.error?.message ?? "KTP gagal dibaca.");
+      const fields = body.fields ?? {};
+      setForm((current) => ({ ...current, ...fields }));
+      setIdentityNotice(Object.keys(fields).length
+        ? "Data KTP terisi. Periksa kembali setiap kolom sebelum menyimpan."
+        : "Teks KTP belum terbaca. Coba gambar yang lebih jelas atau isi manual.");
+    } catch (cause) {
+      setIdentityNotice(cause instanceof Error ? cause.message : "KTP gagal dibaca.");
+    } finally { setReadingIdentity(false); }
   }
 
   function field(
@@ -304,6 +332,20 @@ export function MemberCreateForm({
           <span className="employee-section-icon" aria-hidden="true">01</span>
           <div><h2 className="section-title">Data pribadi</h2><p className="section-note">Identitas dasar karyawan</p></div>
         </header>
+        {!editing ? (
+          <div className="form-grid">
+            <label className="field field--wide">Isi dari foto KTP
+              <input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy || readingIdentity} onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) void readIdentity(file);
+                event.target.value = "";
+              }} />
+              <small className="field-hint">JPG, PNG, atau WebP hingga 5 MB. Foto dipakai untuk membaca kolom dan tidak disimpan.</small>
+            </label>
+            {readingIdentity ? <p role="status">Membaca KTP…</p> : null}
+            {identityNotice ? <p role="status">{identityNotice}</p> : null}
+          </div>
+        ) : null}
         <div className="form-grid">
           {field("name", "Nama lengkap", "text", true)}
           {field("birthPlace", "Tempat lahir")}

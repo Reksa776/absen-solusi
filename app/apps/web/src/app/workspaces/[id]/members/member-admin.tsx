@@ -159,6 +159,16 @@ export function MemberAdmin({
     }
   }
 
+  async function changeStatus(member: Member) {
+    const next = member.status === "ACTIVE" ? "INACTIVE" : "ACTIVE";
+    if (!window.confirm(`${next === "INACTIVE" ? "Nonaktifkan" : "Aktifkan"} ${member.user.name}? Riwayat karyawan tetap tersimpan.`)) return;
+    const ok = await requestJson(`/api/workspaces/${workspaceId}/members/${member.id}/employee`, "PATCH", { status: next });
+    if (ok) {
+      setNotice(next === "INACTIVE" ? "Karyawan dinonaktifkan. Riwayat tetap tersimpan." : "Karyawan diaktifkan kembali.");
+      router.refresh();
+    }
+  }
+
   return (
     <section>
       {canInvite ? (
@@ -386,6 +396,11 @@ export function MemberAdmin({
                           >
                             Edit
                           </Link>
+                        ) : null}
+                        {canManageOrganization && member.id !== currentMemberId ? (
+                          <button type="button" className="btn btn--secondary btn--sm" disabled={busy} onClick={() => void changeStatus(member)}>
+                            {member.status === "ACTIVE" ? "Nonaktifkan" : "Aktifkan"}
+                          </button>
                         ) : null}
                         {canResetPassword &&
                         member.status === "ACTIVE" &&

@@ -33,8 +33,8 @@ export default async function OvertimePage({
       <div className="page-head">
         <div>
           <p className="eyebrow">Approval</p>
-          <h1 className="page-title">Antrian approval lembur</h1>
-          <p className="page-subtitle">{rows.length} pengajuan pada filter ini</p>
+          <h1 className="page-title">Data lembur</h1>
+          <p className="page-subtitle">Lihat pengajuan dan riwayat lembur melalui filter status. {rows.length} pengajuan pada filter ini.</p>
         </div>
       </div>
 
