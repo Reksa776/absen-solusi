@@ -10,6 +10,7 @@ import {
 import { requirePagePermission } from "@/lib/page-auth";
 import { dateKeyAtTimeZone } from "@/lib/time-zone";
 import { AttendanceDetail, type AttendanceDetailGroup } from "./attendance-detail";
+import { AttendanceStatusAction } from "./status-action";
 
 export const dynamic = "force-dynamic";
 
@@ -240,7 +241,11 @@ export default async function DailyAttendancePage({
                             : primary.approvalStatus === "REJECTED"
                               ? "Ditolak"
                               : "Menunggu"
-                          : summaries.get(row.memberId)?.leaveDays
+                          : summaries.get(row.memberId)?.detailDates.sick.length
+                            ? "Sakit"
+                            : summaries.get(row.memberId)?.detailDates.markedAbsent.length
+                              ? "Alpa"
+                              : summaries.get(row.memberId)?.leaveDays
                             ? "Cuti"
                             : summaries.get(row.memberId)?.permitDays
                               ? "Izin"
@@ -256,7 +261,11 @@ export default async function DailyAttendancePage({
                       </span>
                     </td>
                     <td>
-                      {primary ? <AttendanceDetail group={row} /> : "—"}
+                      {primary ? <AttendanceDetail group={row} /> :
+                        ctx.permissions.includes("correction.review") && summaries.get(row.memberId)?.absentDays ? (
+                          <AttendanceStatusAction workspaceId={id} memberId={row.memberId} name={row.memberName} date={date}
+                            marked={Boolean(summaries.get(row.memberId)?.detailDates.markedAbsent.length)} />
+                        ) : "—"}
                     </td>
                   </tr>
                 );

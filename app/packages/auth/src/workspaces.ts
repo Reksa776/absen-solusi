@@ -624,6 +624,9 @@ export type ListWorkspaceMembersInput = {
 
 export type WorkspaceMemberSummary = {
   id: string;
+  inactiveReason: string | null;
+  inactiveNote: string | null;
+  inactiveAt: string | null;
   photoUrl: string | null;
   status: string;
   joinedAt: string | null;
@@ -686,6 +689,9 @@ export async function listWorkspaceMembers(
         id: row.id,
         photoUrl: row.photoUrl,
         status: row.status,
+        inactiveReason: row.inactiveReason,
+        inactiveNote: row.inactiveNote,
+        inactiveAt: row.inactiveAt?.toISOString() ?? null,
         joinedAt: row.joinedAt ? row.joinedAt.toISOString() : null,
         officeLocationId: row.officeLocationId,
         divisionId: row.divisionId,

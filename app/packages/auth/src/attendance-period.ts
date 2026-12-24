@@ -36,6 +36,8 @@ export type AttendancePeriodMember = {
   clientVisitCount: number;
   detailDates: {
     permit: string[];
+    sick: string[];
+    markedAbsent: string[];
     leave: string[];
     wfh: string[];
     wfc: string[];
@@ -156,6 +158,7 @@ export async function getAttendancePeriodSummary(
       permits,
       workspace,
       visitLogs,
+      absenceMarks,
     ] = await Promise.all([
         db.workspaceMember.findMany({
           where: {
@@ -215,7 +218,7 @@ export async function getAttendancePeriodSummary(
             endDate: { gte: start },
             ...(input.memberId ? { memberId: input.memberId } : {}),
           },
-          select: { memberId: true, startDate: true, endDate: true },
+          select: { memberId: true, startDate: true, endDate: true, permitType: true },
         }),
         db.workspace.findFirst({
           select: {
@@ -233,6 +236,10 @@ export async function getAttendancePeriodSummary(
           },
           select: { id: true, scheduleId: true, memberId: true, clientCapturedAt: true, timestampServer: true },
           orderBy: [{ timestampServer: "asc" }, { id: "asc" }],
+        }),
+        db.attendanceAbsenceMark.findMany({
+          where: { workDate: { gte: start, lt: endExclusive }, ...(input.memberId ? { memberId: input.memberId } : {}) },
+          select: { memberId: true, workDate: true },
         }),
       ]);
 
@@ -269,10 +276,16 @@ export async function getAttendancePeriodSummary(
       leaveByMember.set(row.memberId, keys);
     }
     const permitByMember = new Map<string, Set<string>>();
+    const sickByMember = new Map<string, Set<string>>();
     for (const row of permits) {
       const keys = permitByMember.get(row.memberId) ?? new Set<string>();
       addDateKeys(keys, row.startDate, row.endDate, start, end);
       permitByMember.set(row.memberId, keys);
+      if (row.permitType === "SAKIT") {
+        const sick = sickByMember.get(row.memberId) ?? new Set<string>();
+        addDateKeys(sick, row.startDate, row.endDate, start, end);
+        sickByMember.set(row.memberId, sick);
+      }
     }
     const remoteByMember = new Map<string, Map<string, string>>();
     for (const row of remoteRequests) {
@@ -307,7 +320,7 @@ export async function getAttendancePeriodSummary(
           ? `${pattern.workPatternName} (${workdays} hari kerja, ${7 - workdays} jadwal libur)`
           : null,
         scheduledDays: 0,
-        detailDates: { permit: [], leave: [], wfh: [], wfc: [], outOfTown: [], absent: [], clientVisits: [] },
+        detailDates: { permit: [], sick: [], markedAbsent: [], leave: [], wfh: [], wfc: [], outOfTown: [], absent: [], clientVisits: [] },
         ...emptyTotals(),
       };
       const leaveDates = leaveByMember.get(member.id) ?? new Set<string>();
@@ -328,6 +341,9 @@ export async function getAttendancePeriodSummary(
       for (const date of dates) {
         if (date.getTime() > today.getTime()) continue;
         const key = dayKey(date);
+        if (absenceMarks.some((mark) => mark.memberId === member.id && dayKey(mark.workDate) === key)) {
+          summary.detailDates.markedAbsent.push(key);
+        }
         const entry = byMemberDay.get(`${member.id}:${key}`);
         const rule = workPatternRuleFor(patternIndex, member.id, date);
         const scheduled = isScheduledWorkday(rule, date.getUTCDay());
@@ -380,6 +396,7 @@ export async function getAttendancePeriodSummary(
         } else if (permitDates.has(key)) {
           summary.permitDays += 1;
           summary.detailDates.permit.push(key);
+          if (sickByMember.get(member.id)?.has(key)) summary.detailDates.sick.push(key);
         } else {
           summary.absentDays += 1;
           summary.detailDates.absent.push(key);

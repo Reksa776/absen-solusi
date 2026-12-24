@@ -16,6 +16,8 @@ import { revokeAllSessionsForUser } from "./session.js";
 import { assertEmail, assertName } from "./users.js";
 import { assertWorkspaceClaim } from "./workspaces.js";
 
+export const EMPLOYEE_EXIT_REASONS = ["RESIGN", "CONTRACT_END", "TERMINATION", "RETIREMENT", "OTHER"] as const;
+
 function normalizeEmployeeStatus(value: unknown, fallback = "ACTIVE"): "ACTIVE" | "INACTIVE" {
   if (value === undefined || value === null || value === "") return fallback as "ACTIVE" | "INACTIVE";
   const status = typeof value === "string" ? value.trim().toUpperCase() : "";
@@ -311,6 +313,8 @@ export type UpdateMemberEmployeeInput = {
   name?: string | undefined;
   email?: string | undefined;
   status?: string | undefined;
+  inactiveReason?: string | undefined;
+  inactiveNote?: string | undefined;
   officeLocationId?: string | null | undefined;
   divisionId?: string | null | undefined;
   positionId?: string | null | undefined;
@@ -421,6 +425,13 @@ export async function updateMemberEmployee(
     if (highestRoleRank(target.roles.map((row) => row.role.key)) >= highestRoleRank(input.ctx.roleKeys)) {
       throw new HttpError(403, "ROLE_HIERARCHY_VIOLATION", "Karyawan ini tidak dapat diedit");
     }
+    const deactivating = status === "INACTIVE" && target.status !== "INACTIVE";
+    const inactiveReason = input.inactiveReason?.trim().toUpperCase() ?? "";
+    const inactiveNote = input.inactiveNote?.trim() ?? "";
+    if (deactivating && (!(EMPLOYEE_EXIT_REASONS as readonly string[]).includes(inactiveReason) ||
+      inactiveNote.length > 500 || (inactiveReason === "OTHER" && !inactiveNote))) {
+      throw new HttpError(400, "INVALID_EXIT_REASON", "Pilih alasan nonaktif dan isi catatan untuk alasan lainnya (maksimal 500 karakter).");
+    }
     const employeeNumber = input.profile?.employeeNumber?.trim();
     if (employeeNumber) {
       const duplicate = await tx.employeeProfile.findFirst({
@@ -474,6 +485,8 @@ export async function updateMemberEmployee(
       data: {
         ...(name === undefined ? {} : {}),
         ...(status === undefined ? {} : { status }),
+        ...(deactivating ? { inactiveReason, inactiveNote: inactiveNote || null, inactiveAt: new Date() } : {}),
+        ...(status === "ACTIVE" ? { inactiveReason: null, inactiveNote: null, inactiveAt: null } : {}),
         ...(officeId === undefined ? {} : { officeLocationId: officeId }),
         ...(divisionId === undefined ? {} : { divisionId }),
         ...(positionId === undefined ? {} : { positionId }),
@@ -509,6 +522,7 @@ export async function updateMemberEmployee(
           nameChanged: name !== undefined,
           emailChanged,
           profileChanged: input.profile !== undefined,
+          ...(deactivating ? { inactiveReason, inactiveNote } : {}),
         },
         ip: input.ip ?? null,
         userAgent: input.userAgent ?? null,

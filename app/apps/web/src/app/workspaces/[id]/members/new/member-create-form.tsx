@@ -204,6 +204,8 @@ export function MemberCreateForm({
           email: form.email,
           password,
           status: form.status,
+          inactiveReason: form.inactiveReason || undefined,
+          inactiveNote: form.inactiveNote || undefined,
           joinedAt: form.joinedAt || null,
           ...(canAssignOffice ? { officeLocationId: form.officeId || null, officeId: form.officeId || null } : {}),
           ...(canManageOrganization ? { divisionId: form.divisionId || null, positionId: form.positionId || null } : {}),
@@ -473,6 +475,16 @@ export function MemberCreateForm({
           {select("status", "Status akun", [
             { value: "ACTIVE", label: "Aktif" }, { value: "INACTIVE", label: "Nonaktif" },
           ], true)}
+          {editing && form.status === "INACTIVE" && initialValues?.status !== "INACTIVE" ? (
+            <>
+              {select("inactiveReason", "Alasan nonaktif", [
+                { value: "RESIGN", label: "Mengundurkan diri" }, { value: "CONTRACT_END", label: "Kontrak berakhir" },
+                { value: "TERMINATION", label: "Pemutusan hubungan kerja" }, { value: "RETIREMENT", label: "Pensiun" },
+                { value: "OTHER", label: "Lainnya" },
+              ], true)}
+              {field("inactiveNote", "Catatan nonaktif", "text", form.inactiveReason === "OTHER")}
+            </>
+          ) : null}
           {field("leaveAccrualStartDate", "Tanggal mulai mendapat cuti", "date")}
           {field("leaveBalance", "Sisa cuti (hari)", "number")}
           {field("leaveEndsAt", "Tanggal cuti berakhir", "date")}

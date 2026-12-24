@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 const CSRF_COOKIE = "aos_csrf";
 const PASSWORD_MIN_LENGTH = 12;
@@ -25,6 +25,9 @@ type Member = {
   id: string;
   photoUrl: string | null;
   status: string;
+  inactiveReason: string | null;
+  inactiveNote: string | null;
+  inactiveAt: string | null;
   joinedAt: string | null;
   officeLocationId: string | null;
   divisionId: string | null;
@@ -34,6 +37,11 @@ type Member = {
   user: { id: string; name: string; email: string };
   roleKeys: string[];
 };
+
+const EXIT_REASONS = [
+  ["RESIGN", "Mengundurkan diri"], ["CONTRACT_END", "Kontrak berakhir"],
+  ["TERMINATION", "Pemutusan hubungan kerja"], ["RETIREMENT", "Pensiun"], ["OTHER", "Lainnya"],
+] as const;
 
 type OfficeOption = { id: string; name: string };
 type DivisionOption = { id: string; name: string };
@@ -76,6 +84,13 @@ export function MemberAdmin({
   const [query, setQuery] = useState("");
   const [divisionFilter, setDivisionFilter] = useState("");
   const [positionFilter, setPositionFilter] = useState("");
+  const [exitMember, setExitMember] = useState<Member | null>(null);
+  const [exitReason, setExitReason] = useState("");
+  const [exitNote, setExitNote] = useState("");
+  const exitDialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (exitMember && !exitDialog.current?.open) exitDialog.current?.showModal();
+  }, [exitMember]);
 
   const normalizedQuery = query.trim().toLowerCase();
   const visibleMembers = members.filter((member) => {
@@ -160,17 +175,52 @@ export function MemberAdmin({
   }
 
   async function changeStatus(member: Member) {
-    const next = member.status === "ACTIVE" ? "INACTIVE" : "ACTIVE";
-    if (!window.confirm(`${next === "INACTIVE" ? "Nonaktifkan" : "Aktifkan"} ${member.user.name}? Riwayat karyawan tetap tersimpan.`)) return;
+    if (member.status === "ACTIVE") {
+      setExitReason(""); setExitNote(""); setExitMember(member); return;
+    }
+    const next = "ACTIVE";
+    if (!window.confirm(`Aktifkan ${member.user.name}? Riwayat karyawan tetap tersimpan.`)) return;
     const ok = await requestJson(`/api/workspaces/${workspaceId}/members/${member.id}/employee`, "PATCH", { status: next });
     if (ok) {
-      setNotice(next === "INACTIVE" ? "Karyawan dinonaktifkan. Riwayat tetap tersimpan." : "Karyawan diaktifkan kembali.");
+      setNotice("Karyawan diaktifkan kembali.");
       router.refresh();
+    }
+  }
+
+  async function deactivate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!exitMember) return;
+    const ok = await requestJson(`/api/workspaces/${workspaceId}/members/${exitMember.id}/employee`, "PATCH", {
+      status: "INACTIVE", inactiveReason: exitReason, inactiveNote: exitNote,
+    });
+    if (ok) {
+      exitDialog.current?.close(); setExitMember(null);
+      setNotice("Karyawan dinonaktifkan. Riwayat tetap tersimpan."); router.refresh();
     }
   }
 
   return (
     <section>
+      {exitMember ? <dialog ref={exitDialog} onCancel={() => setExitMember(null)} className="form-card">
+        <form onSubmit={(event) => void deactivate(event)}>
+          <h2 className="section-title">Nonaktifkan karyawan</h2>
+          <p className="section-note">Riwayat {exitMember.user.name} tetap tersimpan.</p>
+          <label className="field">Alasan nonaktif *
+            <select required value={exitReason} onChange={(event) => setExitReason(event.target.value)}>
+              <option value="">Pilih alasan</option>
+              {EXIT_REASONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
+          <label className="field">Catatan
+            <textarea value={exitNote} onChange={(event) => setExitNote(event.target.value)} maxLength={500} required={exitReason === "OTHER"} />
+          </label>
+          {error ? <p role="alert" className="alert">{error}</p> : null}
+          <div className="btn-row">
+            <button className="btn btn--danger" disabled={busy}>Nonaktifkan</button>
+            <button type="button" className="btn btn--secondary" onClick={() => { exitDialog.current?.close(); setExitMember(null); }}>Batal</button>
+          </div>
+        </form>
+      </dialog> : null}
       {canInvite ? (
         <form onSubmit={addEmployee} aria-label="Tambah Karyawan Langsung" className="form-card">
           <div className="card-head" style={{ padding: "0 0 0.85rem", borderBottom: "none" }}>
@@ -366,6 +416,9 @@ export function MemberAdmin({
                       )}
                       <span className="cell-title">{member.user.name}</span>
                     </span>
+                    {member.status === "INACTIVE" && member.inactiveReason ? (
+                      <span className="cell-sub">{EXIT_REASONS.find(([key]) => key === member.inactiveReason)?.[1] ?? member.inactiveReason}</span>
+                    ) : null}
                   </td>
                   <td className="muted">{member.user.email}</td>
                   <td>

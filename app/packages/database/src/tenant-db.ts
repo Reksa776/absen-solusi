@@ -82,6 +82,7 @@ const TENANT_MODELS = new Set([
   "AuditLog",
   "OfficeLocation",
   "AttendanceLog",
+  "AttendanceAbsenceMark",
   "CorrectionRequest",
   "DeviceToken",
   "WorkspaceHoliday",

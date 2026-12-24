@@ -218,6 +218,8 @@ export function RequestReview({
                           Tolak
                         </button>
                       </div>
+                    ) : canReview && kind === "overtime" && row.status === "APPROVED" ? (
+                      <button type="button" className="btn btn--secondary btn--sm" onClick={() => setEditing(row)} disabled={busyId === row.id}>Edit</button>
                     ) : (
                       <span className="muted">—</span>
                     )}

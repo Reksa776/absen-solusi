@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import Link from "next/link";
 
 import { listWorkspaceOvertime } from "@absensi/auth";
 
@@ -36,6 +37,7 @@ export default async function OvertimePage({
           <h1 className="page-title">Data lembur</h1>
           <p className="page-subtitle">Lihat pengajuan dan riwayat lembur melalui filter status. {rows.length} pengajuan pada filter ini.</p>
         </div>
+        <Link className="btn btn--secondary" href={`/workspaces/${id}/overtime/report`}>Laporan lembur</Link>
       </div>
 
       <form method="get" className="toolbar">

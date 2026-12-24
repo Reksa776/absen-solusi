@@ -111,6 +111,9 @@ model WorkspaceMember {
   tenantId                String    @map("tenant_id") @db.Char(36)
   userId                  String    @map("user_id") @db.Char(36)
   status                  String    @default("ACTIVE") @db.VarChar(20)
+  inactiveReason          String?   @map("inactive_reason") @db.VarChar(40)
+  inactiveNote            String?   @map("inactive_note") @db.VarChar(500)
+  inactiveAt              DateTime? @map("inactive_at") @db.DateTime(3)
   officeLocationId        String?   @map("office_location_id") @db.Char(36)
   divisionId              String?   @map("division_id") @db.Char(36)
   positionId              String?   @map("position_id") @db.Char(36)
@@ -133,6 +136,7 @@ model WorkspaceMember {
   roles                       MemberRole[]
   approvalStepAssignments     ApprovalStepApprover[]
   attendanceLogs              AttendanceLog[]
+  absenceMarks                AttendanceAbsenceMark[]
   corrections                 CorrectionRequest[]    @relation("CorrectionMember")
   correctionsReviewed         CorrectionRequest[]    @relation("CorrectionReviewer")
   deviceTokens                DeviceToken[]          @relation("DeviceTokenMember")
@@ -353,6 +357,21 @@ model OfficeLocation {
   @@unique([tenantId, id])
   @@index([tenantId, isActive])
   @@map("office_locations")
+}
+
+model AttendanceAbsenceMark {
+  id                String   @id @db.Char(36)
+  tenantId          String   @map("tenant_id") @db.Char(36)
+  memberId          String   @map("member_id") @db.Char(36)
+  workDate          DateTime @map("work_date") @db.Date
+  reason            String   @db.VarChar(1000)
+  recordedByMemberId String  @map("recorded_by_member_id") @db.Char(36)
+  createdAt         DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  member WorkspaceMember @relation(fields: [tenantId, memberId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([tenantId, memberId, workDate])
+  @@index([tenantId, workDate])
+  @@map("attendance_absence_marks")
 }
 
 model AttendanceLog {

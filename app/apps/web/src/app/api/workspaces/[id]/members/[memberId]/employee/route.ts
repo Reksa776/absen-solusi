@@ -35,6 +35,8 @@ export async function PATCH(
       name: typeof body.name === "string" ? body.name : undefined,
       email: typeof body.email === "string" ? body.email : undefined,
       status: typeof body.status === "string" ? body.status : undefined,
+      inactiveReason: typeof body.inactiveReason === "string" ? body.inactiveReason : undefined,
+      inactiveNote: typeof body.inactiveNote === "string" ? body.inactiveNote : undefined,
       officeLocationId: optionalId(body, "officeLocationId"),
       divisionId: optionalId(body, "divisionId"),
       positionId: optionalId(body, "positionId"),

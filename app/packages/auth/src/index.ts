@@ -260,6 +260,7 @@ export {
 } from "./member-identity-ocr.js";
 export {
   editOvertime,
+  getOvertimeReport,
   listMyOvertime,
   listWorkspaceOvertime,
   OVERTIME_REASON_MAX_LENGTH,
@@ -615,6 +616,7 @@ export {
   type UpdateMemberEmployeeInput,
   type UpdateMemberEmployeeResult,
 } from "./member-direct.js";
+export { EMPLOYEE_EXIT_REASONS } from "./member-direct.js";
 export {
   assertWorkspaceClaim,
   changeMemberRole,
@@ -896,3 +898,4 @@ export {
   getPendingApprovalCounts,
   type PendingApprovalCounts,
 } from "./approval-counts.js";
+export { recordDailyAttendanceStatus } from "./daily-attendance-status.js";

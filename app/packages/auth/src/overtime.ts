@@ -230,6 +230,25 @@ export async function listWorkspaceOvertime(input: {
   return rows.map(toSummary);
 }
 
+export async function getOvertimeReport(input: {
+  ctx: TenantContext; workspaceId: string; from: string; to: string; status?: string | undefined;
+}): Promise<Array<OvertimeSummary & { divisionName: string | null }>> {
+  assertReview(input.ctx);
+  assertWorkspaceReadClaim(input.ctx, input.workspaceId);
+  const from = parseReportDay(input.from, "from");
+  const to = parseReportDay(input.to, "to");
+  if (from > to || to.getTime() - from.getTime() > 365 * 86_400_000) {
+    throw new HttpError(400, "INVALID_DATE_RANGE", "Rentang laporan maksimal 366 hari dan tanggal harus berurutan.");
+  }
+  const status = parseStatus(input.status);
+  const rows = await withTenant(input.ctx, (db) => db.overtimeRequest.findMany({
+    where: { date: { gte: from, lte: to }, ...(status ? { status } : {}) },
+    include: { member: { include: { user: { select: { name: true } }, division: { select: { name: true } } } } },
+    orderBy: [{ date: "desc" }, { createdAt: "desc" }, { id: "asc" }],
+  }));
+  return rows.map((row) => ({ ...toSummary(row), divisionName: row.member.division?.name ?? null }));
+}
+
 export async function editOvertime(input: {
   ctx: TenantContext;
   overtimeId: string;
@@ -254,10 +273,21 @@ export async function editOvertime(input: {
   const row = await withTenant(input.ctx, (db) => db.$transaction(async (tx) => {
     const existing = await tx.overtimeRequest.findFirst({ where: { id: input.overtimeId } });
     if (!existing) throw new HttpError(404, "OVERTIME_NOT_FOUND", "Pengajuan lembur tidak ditemukan");
-    const resolved = await resolveApprovalStep(tx, input.ctx.tenantId, "OVERTIME", existing.currentApprovalLevel);
-    if (resolved?.step) assertApprovalActor({ ctx: input.ctx, step: resolved.step });
+    if (existing.status !== "PENDING" && existing.status !== "APPROVED") {
+      throw new HttpError(409, "INVALID_STATUS", "Lembur yang ditolak tidak dapat diedit");
+    }
+    if (existing.status === "PENDING") {
+      const resolved = await resolveApprovalStep(tx, input.ctx.tenantId, "OVERTIME", existing.currentApprovalLevel);
+      if (resolved?.step) assertApprovalActor({ ctx: input.ctx, step: resolved.step });
+    } else {
+      const periods = [existing.date, date].map((day) => ({
+        periodYear: day.getUTCFullYear(), periodMonth: day.getUTCMonth() + 1,
+      }));
+      const payroll = await tx.payrollRun.findFirst({ where: { OR: periods }, select: { id: true } });
+      if (payroll) throw new HttpError(409, "PAYROLL_EXISTS", "Periode sudah memiliki payroll. Selesaikan penyesuaian payroll sebelum mengubah lembur.");
+    }
     const changed = await tx.overtimeRequest.updateMany({
-      where: { id: existing.id, status: "PENDING", currentApprovalLevel: existing.currentApprovalLevel },
+      where: { id: existing.id, status: existing.status, currentApprovalLevel: existing.currentApprovalLevel },
       data: { date, startTime, endTime, durationMinutes, reason },
     });
     if (changed.count !== 1) throw new HttpError(409, "ALREADY_REVIEWED", "Pengajuan sudah direview");
