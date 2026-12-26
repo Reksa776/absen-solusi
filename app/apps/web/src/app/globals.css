@@ -1184,6 +1184,21 @@ table.data {
   box-shadow: 0 3px 10px rgb(15 23 42 / 4%);
 }
 
+dialog.form-card {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(32rem, calc(100% - 2rem));
+  max-width: none;
+  height: fit-content;
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+}
+
+dialog.form-card::backdrop {
+  background: rgb(15 23 42 / 45%);
+}
+
 .employee-create {
   display: grid;
   gap: 1rem;
