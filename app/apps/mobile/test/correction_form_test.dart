@@ -42,10 +42,19 @@ Map<String, dynamic> correctionJson({String status = 'PENDING'}) => {
 };
 
 class CorrectionMock {
-  CorrectionMock({this.submitStatus = 201, this.submitCode = ''});
+  CorrectionMock({
+    this.submitStatus = 201,
+    this.submitCode = '',
+    this.quotaRemaining = 1,
+    this.quotaLimit = 1,
+    this.quotaUnlimited = false,
+  });
 
   final int submitStatus;
   final String submitCode;
+  final int quotaRemaining;
+  final int quotaLimit;
+  final bool quotaUnlimited;
   final List<http.Request> requests = [];
 
   late AuthService auth;
@@ -72,6 +81,20 @@ class CorrectionMock {
         }
         if (request.url.path == '/api/corrections/me') {
           return http.Response(jsonEncode({'corrections': []}), 200);
+        }
+        if (request.url.path == '/api/corrections/quota') {
+          return http.Response(
+            jsonEncode({
+              'monthlyLimit': quotaLimit,
+              'usedThisMonth': quotaUnlimited
+                  ? 2
+                  : quotaLimit - quotaRemaining,
+              'remainingThisMonth': quotaUnlimited ? 0 : quotaRemaining,
+              'windowDays': 7,
+              'unlimited': quotaUnlimited,
+            }),
+            200,
+          );
         }
         return http.Response('{}', 404);
       }),
@@ -206,6 +229,56 @@ void main() {
     final raw = latin1.decode(request.bodyBytes);
     expect(raw, contains('name="proof"'));
     expect(raw, contains('filename="bukti.jpg"'));
+  });
+
+  testWidgets('sisa kuota bulanan ditampilkan dan kuota habis menonaktifkan submit', (
+    tester,
+  ) async {
+    final mock = CorrectionMock(quotaRemaining: 0, quotaLimit: 1);
+    await mock.init();
+    await openForm(tester, mock.auth);
+
+    expect(find.byKey(const Key('correction-quota')), findsOneWidget);
+    expect(
+      find.text('Kuota revisi bulan ini sudah habis (1 pengajuan).'),
+      findsOneWidget,
+    );
+    final button = tester.widget<FilledButton>(
+      find.byKey(const Key('correction-submit')),
+    );
+    expect(button.onPressed, isNull);
+  });
+
+  testWidgets('sisa kuota tersedia ditampilkan di form', (tester) async {
+    final mock = CorrectionMock(quotaRemaining: 2, quotaLimit: 3);
+    await mock.init();
+    await openForm(tester, mock.auth);
+
+    expect(
+      find.text('Sisa kuota revisi bulan ini: 2 dari 3.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('kuota tidak terbatas menampilkan status menunggu ACC admin', (
+    tester,
+  ) async {
+    final mock = CorrectionMock(
+      quotaRemaining: 0,
+      quotaLimit: 0,
+      quotaUnlimited: true,
+    );
+    await mock.init();
+    await openForm(tester, mock.auth);
+
+    expect(
+      find.text('Tidak terbatas (menunggu ACC admin)'),
+      findsOneWidget,
+    );
+    final button = tester.widget<FilledButton>(
+      find.byKey(const Key('correction-submit')),
+    );
+    expect(button.onPressed, isNotNull);
   });
 
   testWidgets('error WINDOW_EXCEEDED ditampilkan jelas', (tester) async {

@@ -483,6 +483,14 @@ class ApiClient {
     );
   }
 
+  Future<CorrectionQuota> correctionQuota() async {
+    final response = await _get(
+      Uri.parse('$baseUrl/api/corrections/quota'),
+      headers: await _authHeaders(),
+    );
+    return CorrectionQuota.fromJson(_decodeObject(response));
+  }
+
   Future<List<CorrectionRequest>> myCorrections({String? status}) async {
     final uri = Uri.parse('$baseUrl/api/corrections/me')
         .replace(queryParameters: status == null ? null : {'status': status});

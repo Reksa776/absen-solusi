@@ -154,7 +154,8 @@ export async function enforceUserRateLimit(input: {
     | "workspace.switch"
     | "workspace.office"
     | "workspace.organization"
-    | "correction.bulk";
+    | "correction.bulk"
+    | "correction.submit";
   limiter?: RateLimiter | undefined;
   now?: Date | undefined;
 }): Promise<UserRateLimitOutcome> {

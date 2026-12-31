@@ -1,3 +1,33 @@
+class CorrectionQuota {
+  const CorrectionQuota({
+    required this.monthlyLimit,
+    required this.usedThisMonth,
+    required this.remainingThisMonth,
+    required this.windowDays,
+    required this.unlimited,
+  });
+
+  factory CorrectionQuota.fromJson(Map<String, dynamic> json) {
+    final limit = (json['monthlyLimit'] as num?)?.toInt() ?? 0;
+    final unlimited = json['unlimited'] == true || limit <= 0;
+    return CorrectionQuota(
+      monthlyLimit: limit,
+      usedThisMonth: (json['usedThisMonth'] as num?)?.toInt() ?? 0,
+      remainingThisMonth: (json['remainingThisMonth'] as num?)?.toInt() ?? 0,
+      windowDays: (json['windowDays'] as num?)?.toInt() ?? 7,
+      unlimited: unlimited,
+    );
+  }
+
+  final int monthlyLimit;
+  final int usedThisMonth;
+  final int remainingThisMonth;
+  final int windowDays;
+  final bool unlimited;
+
+  bool get isUnlimited => unlimited || monthlyLimit <= 0;
+}
+
 class CorrectionRequest {
   const CorrectionRequest({
     required this.id,

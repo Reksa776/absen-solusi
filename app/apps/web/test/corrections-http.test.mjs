@@ -233,7 +233,10 @@ test("C-HTTP-1: pengajuan valid + bukti → 201 PENDING, file + hash, audit aman
 
   const withoutProof = await submitJson(
     employeeA.token,
-    validBody({ reason: "Lupa check-out karena rapat panjang" }),
+    validBody({
+      requestedTimestamp: daysAgo(5).toISOString(),
+      reason: "Lupa check-out karena rapat panjang",
+    }),
   );
   assert.equal(withoutProof.response.status, 201);
   assert.equal(withoutProof.body.status, "PENDING");
@@ -333,13 +336,19 @@ test("C-HTTP-4: batas kuota bulanan revisi ditegakkan di server", async () => {
   for (let index = 0; index < 5; index += 1) {
     const result = await submitJson(
       repeated.token,
-      validBody({ reason: `Pengajuan revisi wajar nomor ${index + 1}` }),
+      validBody({
+        requestedTimestamp: daysAgo(2 + index).toISOString(),
+        reason: `Pengajuan revisi wajar nomor ${index + 1}`,
+      }),
     );
     assert.equal(result.response.status, 201, JSON.stringify(result.body));
   }
   const overLimit = await submitJson(
     repeated.token,
-    validBody({ reason: "Pengajuan revisi keenam pada bulan yang sama" }),
+    validBody({
+      requestedTimestamp: daysAgo(10).toISOString(),
+      reason: "Pengajuan revisi keenam pada bulan yang sama",
+    }),
   );
   assert.equal(overLimit.response.status, 400);
   assert.equal(overLimit.body.error.code, "REVISION_LIMIT_EXCEEDED");

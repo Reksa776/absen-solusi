@@ -172,6 +172,7 @@ export const API_ROUTE_POLICIES: Record<string, ApiRoutePolicy> = {
   },
   "/api/corrections": { kind: "permission", permission: "workspace.read" },
   "/api/corrections/me": { kind: "permission", permission: "workspace.read" },
+  "/api/corrections/quota": { kind: "permission", permission: "workspace.read" },
   "/api/corrections/:id": { kind: "permission", permission: "correction.review" },
   "/api/corrections/:id/proof": { kind: "permission", permission: "workspace.read" },
   "/api/workspaces/:id/corrections": {

@@ -24,7 +24,8 @@ import {
 } from "./zoned-day.js";
 
 export const REVISION_WINDOW_DAYS_DEFAULT = 7;
-export const REVISION_MONTHLY_LIMIT_DEFAULT = 1;
+/** 0 berarti tanpa batas bulanan (validasi akhir lewat approval admin). */
+export const REVISION_MONTHLY_LIMIT_DEFAULT = 0;
 export const CORRECTION_REASON_MIN_LENGTH = 10;
 export const CORRECTION_REASON_MAX_LENGTH = 1000;
 export const MAX_PROOF_BYTES = 5 * 1024 * 1024;
@@ -50,15 +51,58 @@ function positiveEnvInt(name: string, fallback: number): number {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+function nonNegativeEnvInt(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
 /** Dibaca per request agar konfigurasi env dapat diubah tanpa restart modul. */
 export function revisionWindowDays(): number {
   return positiveEnvInt("REVISION_WINDOW_DAYS", REVISION_WINDOW_DAYS_DEFAULT);
 }
 
+/**
+ * Batas pengajuan per member per bulan. Nilai 0 berarti tidak terbatas;
+ * pengajuan tetap melewati approval admin.
+ */
 export function revisionMonthlyLimit(): number {
-  return positiveEnvInt("REVISION_MONTHLY_LIMIT", REVISION_MONTHLY_LIMIT_DEFAULT);
+  return nonNegativeEnvInt("REVISION_MONTHLY_LIMIT", REVISION_MONTHLY_LIMIT_DEFAULT);
 }
 
+/**
+ * Bolehkan lebih dari satu revisi aktif (PENDING/APPROVED) untuk absensi
+ * yang sama. Default true agar tidak memblokir pengajuan; set
+ * ALLOW_MULTIPLE_ACTIVE_CORRECTIONS=false untuk mengaktifkan guard 409.
+ */
+export function allowMultipleActiveCorrections(): boolean {
+  const raw = (process.env.ALLOW_MULTIPLE_ACTIVE_CORRECTIONS ?? "").trim().toLowerCase();
+  if (["0", "false", "no", "off"].includes(raw)) return false;
+  return true;
+}
+
+function addDaysToKey(dayKey: string, days: number): string {
+  const date = new Date(`${dayKey}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+/** Rentang bulan berjalan dalam timezone member untuk hitungan kuota. */
+function monthWindow(todayKey: string, timezone: string): { monthStart: Date; monthEnd: Date } {
+  const [yearPart, monthPart] = todayKey.slice(0, 7).split("-").map(Number);
+  const year = yearPart ?? 1970;
+  const month = monthPart ?? 1;
+  const monthStart = zonedStartOfDayUtc(
+    `${year}-${String(month).padStart(2, "0")}-01`,
+    timezone,
+  );
+  const nextMonthKey =
+    month === 12
+      ? `${year + 1}-01-01`
+      : `${year}-${String(month + 1).padStart(2, "0")}-01`;
+  return { monthStart, monthEnd: zonedStartOfDayUtc(nextMonthKey, timezone) };
+}
 function parseRequestedTimestamp(value: string | Date): Date {
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) {
@@ -373,118 +417,193 @@ export async function submitCorrection(
   const stored = input.proof ? await storeProof(input.proof) : null;
   let committed = false;
   try {
-    const result = await withTenant(input.ctx, async (db) => {
-      const timezone = await memberTimezone(db, input.ctx.memberId);
-      const requestedDayKey = zonedDateKey(requestedTimestamp, timezone);
-      const todayKey = zonedDateKey(now, timezone);
-      const windowDays = revisionWindowDays();
-      if (dayKeyDiff(todayKey, requestedDayKey) > windowDays) {
-        throw new HttpError(
-          400,
-          "WINDOW_EXCEEDED",
-          `Revisi hanya dapat diajukan maksimal ${windowDays} hari ke belakang`,
-        );
-      }
-      const monthLimit = revisionMonthlyLimit();
-      const [yearPart, monthPart] = todayKey.slice(0, 7).split("-").map(Number);
-      const year = yearPart ?? 1970;
-      const month = monthPart ?? 1;
-      const monthStart = zonedStartOfDayUtc(`${year}-${String(month).padStart(2, "0")}-01`, timezone);
-      const nextMonthKey =
-        month === 12
-          ? `${year + 1}-01-01`
-          : `${year}-${String(month + 1).padStart(2, "0")}-01`;
-      const monthEnd = zonedStartOfDayUtc(nextMonthKey, timezone);
-      const submittedThisMonth = await db.correctionRequest.count({
-        where: {
-          memberId: input.ctx.memberId,
-          createdAt: { gte: monthStart, lt: monthEnd },
-        },
-      });
-      if (submittedThisMonth >= monthLimit) {
-        throw new HttpError(
-          400,
-          "REVISION_LIMIT_EXCEEDED",
-          "Batas pengajuan revisi bulan ini sudah tercapai",
-        );
-      }
-      let originalTimestamp: Date | null = null;
-      if (!input.attendanceLogId) {
-        // Revisi yang menyasar absensi yang sudah ada wajib menunjuk log tersebut,
-        // agar approve tidak menimpa baris yang salah.
-        const existing = await db.attendanceLog.findFirst({
+    const result = await withTenant(input.ctx, (db) =>
+      db.$transaction(async (tx) => {
+        // Kunci baris member agar dua pengajuan bersamaan tidak dapat
+        // melewati pemeriksaan kuota/duplikat secara paralel.
+        const locked = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM workspace_members
+          WHERE id = ${input.ctx.memberId} AND tenant_id = ${input.ctx.tenantId}
+          FOR UPDATE
+        `;
+        if (locked.length !== 1) {
+          throw new HttpError(403, "FORBIDDEN", "Permission tidak mencukupi");
+        }
+        const replayInside = await tx.correctionRequest.findFirst({
+          where: { id: correctionId },
+        });
+        if (replayInside) {
+          if (replayInside.memberId !== input.ctx.memberId) {
+            throw new HttpError(409, "IDEMPOTENCY_CONFLICT", "Kunci pengajuan sudah digunakan");
+          }
+          return toSummary(replayInside);
+        }
+        const timezone = await memberTimezone(tx, input.ctx.memberId);
+        const requestedDayKey = zonedDateKey(requestedTimestamp, timezone);
+        const todayKey = zonedDateKey(now, timezone);
+        const windowDays = revisionWindowDays();
+        if (dayKeyDiff(todayKey, requestedDayKey) > windowDays) {
+          throw new HttpError(
+            400,
+            "WINDOW_EXCEEDED",
+            `Revisi hanya dapat diajukan maksimal ${windowDays} hari ke belakang`,
+          );
+        }
+        const monthLimit = revisionMonthlyLimit();
+        if (monthLimit > 0) {
+          const { monthStart, monthEnd } = monthWindow(todayKey, timezone);
+          const submittedThisMonth = await tx.correctionRequest.count({
+            where: {
+              memberId: input.ctx.memberId,
+              createdAt: { gte: monthStart, lt: monthEnd },
+            },
+          });
+          if (submittedThisMonth >= monthLimit) {
+            throw new HttpError(
+              400,
+              "REVISION_LIMIT_EXCEEDED",
+              "Batas pengajuan revisi bulan ini sudah tercapai",
+            );
+          }
+        }
+        // Periode yang payroll-nya sudah difinalkan/dibayar bersifat terkunci.
+        const requestedYear = Number(requestedDayKey.slice(0, 4));
+        const requestedMonth = Number(requestedDayKey.slice(5, 7));
+        const lockedPayroll = await tx.payrollRun.findFirst({
           where: {
-            memberId: input.ctx.memberId,
-            workDate: dayKeyToDate(requestedDayKey),
-            type: requestType,
+            periodYear: requestedYear,
+            periodMonth: requestedMonth,
+            status: { in: ["FINALIZED", "PAID"] },
           },
-          select: { id: true },
+          select: { status: true },
         });
-        if (existing) {
+        if (lockedPayroll) {
           throw new HttpError(
-            400,
-            "ATTENDANCE_LOG_REQUIRED",
-            "Sertakan attendanceLogId untuk absensi yang sudah tercatat",
+            409,
+            "PAYROLL_PERIOD_LOCKED",
+            `Periode ${requestedDayKey.slice(0, 7)} sudah dikunci karena payroll ${
+              lockedPayroll.status === "PAID" ? "sudah dibayar" : "sudah difinalkan"
+            }`,
           );
         }
-      }
-      if (input.attendanceLogId) {
-        const log = await db.attendanceLog.findFirst({
-          where: { id: input.attendanceLogId },
-        });
-        if (!log || log.memberId !== input.ctx.memberId) {
-          throw new HttpError(403, "ATTENDANCE_LOG_FORBIDDEN", "Absensi tidak dapat direvisi");
+        // Guard duplikat per absensi/tanggal bersifat opsional lewat
+        // ALLOW_MULTIPLE_ACTIVE_CORRECTIONS=false.
+        if (!allowMultipleActiveCorrections()) {
+          const dayStart = zonedStartOfDayUtc(requestedDayKey, timezone);
+          const dayEnd = zonedStartOfDayUtc(addDaysToKey(requestedDayKey, 1), timezone);
+          const duplicate = await tx.correctionRequest.findFirst({
+            where: {
+              memberId: input.ctx.memberId,
+              requestType,
+              status: { in: ["PENDING", "APPROVED"] },
+              ...(input.attendanceLogId
+                ? { attendanceLogId: input.attendanceLogId }
+                : { requestedTimestamp: { gte: dayStart, lt: dayEnd } }),
+            },
+            select: { status: true },
+          });
+          if (duplicate) {
+            throw new HttpError(
+              409,
+              "REVISION_ALREADY_EXISTS",
+              duplicate.status === "APPROVED"
+                ? "Absensi ini sudah direvisi dan disetujui"
+                : "Masih ada pengajuan revisi yang menunggu persetujuan untuk absensi ini",
+            );
+          }
         }
-        if (log.type !== requestType) {
-          throw new HttpError(
-            400,
-            "REQUEST_TYPE_MISMATCH",
-            "Tipe revisi tidak sesuai dengan absensi yang dipilih",
-          );
+        let originalTimestamp: Date | null = null;
+        if (!input.attendanceLogId) {
+          // Revisi yang menyasar absensi yang sudah ada wajib menunjuk log tersebut,
+          // agar approve tidak menimpa baris yang salah.
+          const existing = await tx.attendanceLog.findFirst({
+            where: {
+              memberId: input.ctx.memberId,
+              workDate: dayKeyToDate(requestedDayKey),
+              type: requestType,
+            },
+            select: { id: true },
+          });
+          if (existing) {
+            throw new HttpError(
+              400,
+              "ATTENDANCE_LOG_REQUIRED",
+              "Sertakan attendanceLogId untuk absensi yang sudah tercatat",
+            );
+          }
         }
-        originalTimestamp = log.timestampServer;
-      }
+        if (input.attendanceLogId) {
+          const log = await tx.attendanceLog.findFirst({
+            where: { id: input.attendanceLogId },
+          });
+          if (!log || log.memberId !== input.ctx.memberId) {
+            throw new HttpError(403, "ATTENDANCE_LOG_FORBIDDEN", "Absensi tidak dapat direvisi");
+          }
+          if (log.type !== requestType) {
+            throw new HttpError(
+              400,
+              "REQUEST_TYPE_MISMATCH",
+              "Tipe revisi tidak sesuai dengan absensi yang dipilih",
+            );
+          }
+          originalTimestamp = log.timestampServer;
+        }
 
-      const created = await db.correctionRequest.create({
-        data: {
-          id: correctionId,
-          tenantId: input.ctx.tenantId,
-          memberId: input.ctx.memberId,
-          attendanceLogId: input.attendanceLogId ?? null,
-          requestType,
-          requestedTimestamp,
-          originalTimestamp,
-          reason,
-          proofUrl: stored?.url ?? null,
-          proofHash: stored?.hash ?? null,
-          status: "PENDING",
-        },
-      });
+        let created;
+        try {
+          created = await tx.correctionRequest.create({
+            data: {
+              id: correctionId,
+              tenantId: input.ctx.tenantId,
+              memberId: input.ctx.memberId,
+              attendanceLogId: input.attendanceLogId ?? null,
+              requestType,
+              requestedTimestamp,
+              originalTimestamp,
+              reason,
+              proofUrl: stored?.url ?? null,
+              proofHash: stored?.hash ?? null,
+              status: "PENDING",
+            },
+          });
+        } catch (error) {
+          if (isPrismaUniqueError(error)) {
+            const existing = await tx.correctionRequest.findFirst({
+              where: { id: correctionId },
+            });
+            if (existing && existing.memberId === input.ctx.memberId) {
+              return toSummary(existing);
+            }
+            throw new HttpError(409, "IDEMPOTENCY_CONFLICT", "Kunci pengajuan sudah digunakan");
+          }
+          throw error;
+        }
 
-      await writeAudit(
-        {
-          tenantId: input.ctx.tenantId,
-          actorType: "USER",
-          actorUserId: input.ctx.userId,
-          actorMemberId: input.ctx.memberId,
-          action: "correction.request",
-          resourceType: "correction",
-          resourceId: created.id,
-          // Alasan dan isi bukti tidak pernah masuk metadata audit.
-          metadata: {
-            requestType,
-            requestedTimestamp: requestedTimestamp.toISOString(),
-            hasProof: stored !== null,
+        await writeAudit(
+          {
+            tenantId: input.ctx.tenantId,
+            actorType: "USER",
+            actorUserId: input.ctx.userId,
+            actorMemberId: input.ctx.memberId,
+            action: "correction.request",
+            resourceType: "correction",
+            resourceId: created.id,
+            // Alasan dan isi bukti tidak pernah masuk metadata audit.
+            metadata: {
+              requestType,
+              requestedTimestamp: requestedTimestamp.toISOString(),
+              hasProof: stored !== null,
+            },
+            ip: input.ip ?? null,
+            userAgent: input.userAgent ?? null,
           },
-          ip: input.ip ?? null,
-          userAgent: input.userAgent ?? null,
-        },
-        db as never,
-      );
+          tx as never,
+        );
 
-      committed = true;
-      return toSummary(created);
-    });
+        committed = true;
+        return toSummary(created);
+      }),
+    );
     if (result.status === "PENDING") {
       try {
         const approverUserIds = await withTenant(input.ctx, (db) =>
@@ -522,6 +641,42 @@ export async function submitCorrection(
       await unlink(stored.path).catch(() => undefined);
     }
   }
+}
+
+export type CorrectionQuota = {
+  monthlyLimit: number;
+  usedThisMonth: number;
+  remainingThisMonth: number;
+  windowDays: number;
+  unlimited: boolean;
+};
+
+/** Kuota revisi member untuk bulan berjalan; dipakai UI dan validasi server. */
+export async function getCorrectionQuota(input: {
+  ctx: TenantContext;
+  now?: Date;
+}): Promise<CorrectionQuota> {
+  const now = input.now ?? new Date();
+  return withTenant(input.ctx, async (db) => {
+    const timezone = await memberTimezone(db, input.ctx.memberId);
+    const todayKey = zonedDateKey(now, timezone);
+    const { monthStart, monthEnd } = monthWindow(todayKey, timezone);
+    const monthlyLimit = revisionMonthlyLimit();
+    const usedThisMonth = await db.correctionRequest.count({
+      where: {
+        memberId: input.ctx.memberId,
+        createdAt: { gte: monthStart, lt: monthEnd },
+      },
+    });
+    const unlimited = monthlyLimit === 0;
+    return {
+      monthlyLimit,
+      usedThisMonth,
+      remainingThisMonth: unlimited ? 0 : Math.max(0, monthlyLimit - usedThisMonth),
+      windowDays: revisionWindowDays(),
+      unlimited,
+    };
+  });
 }
 
 export async function listMyCorrections(input: {
@@ -759,9 +914,28 @@ export async function reviewCorrection(input: ReviewCorrectionInput): Promise<Co
         throw new HttpError(409, "ALREADY_REVIEWED", "Revisi sudah diproses");
       }
       const timezone = await memberTimezone(tx, correction.memberId);
-      const requestedWorkDate = dayKeyToDate(
-        zonedDateKey(correction.requestedTimestamp, timezone),
-      );
+      const requestedDayKey = zonedDateKey(correction.requestedTimestamp, timezone);
+      const requestedWorkDate = dayKeyToDate(requestedDayKey);
+
+      if (input.action === "approve") {
+        const lockedPayroll = await tx.payrollRun.findFirst({
+          where: {
+            periodYear: Number(requestedDayKey.slice(0, 4)),
+            periodMonth: Number(requestedDayKey.slice(5, 7)),
+            status: { in: ["FINALIZED", "PAID"] },
+          },
+          select: { status: true },
+        });
+        if (lockedPayroll) {
+          throw new HttpError(
+            409,
+            "PAYROLL_PERIOD_LOCKED",
+            `Periode ${requestedDayKey.slice(0, 7)} sudah dikunci karena payroll ${
+              lockedPayroll.status === "PAID" ? "sudah dibayar" : "sudah difinalkan"
+            }`,
+          );
+        }
+      }
 
       const requestType = correction.requestType as CorrectionType;
       const reviewedAt = now;

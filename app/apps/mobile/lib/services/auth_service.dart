@@ -452,6 +452,10 @@ String messageForApiError(ApiException error) {
       return 'Tanggal revisi tidak boleh di masa depan.';
     case 'REVISION_LIMIT_EXCEEDED':
       return 'Batas pengajuan revisi bulan ini sudah tercapai.';
+    case 'REVISION_ALREADY_EXISTS':
+      return 'Sudah ada pengajuan revisi untuk absensi ini.';
+    case 'PAYROLL_PERIOD_LOCKED':
+      return 'Periode absensi ini sudah dikunci karena payroll sudah difinalkan.';
     case 'ALASAN_TOO_SHORT':
       return 'Alasan revisi minimal 10 karakter.';
     case 'ALASAN_TOO_LONG':

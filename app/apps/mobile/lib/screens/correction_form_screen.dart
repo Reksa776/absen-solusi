@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/api_client.dart';
 import '../core/time_zone.dart';
+import '../models/correction.dart';
 import '../services/auth_service.dart';
 import '../theme/app_theme.dart';
 import 'camera_screen.dart';
@@ -65,8 +66,13 @@ class _CorrectionFormScreenState extends State<CorrectionFormScreen> {
   bool _submitting = false;
   String? _validationError;
   String? _error;
+  CorrectionQuota? _quota;
 
   DateTime get _now => widget.now?.call() ?? DateTime.now();
+  bool get _quotaExhausted =>
+      _quota != null &&
+      !_quota!.isUnlimited &&
+      _quota!.remainingThisMonth <= 0;
   DateTime get _nowInZone => dateTimeInZone(_now, widget.timezone);
 
   @override
@@ -93,6 +99,17 @@ class _CorrectionFormScreenState extends State<CorrectionFormScreen> {
           ? DateTime(2000, 1, 1, 17)
           : dateTimeInZone(widget.initialCheckOutTime!, widget.timezone),
     );
+    _loadQuota();
+  }
+
+  Future<void> _loadQuota() async {
+    try {
+      final quota = await widget.auth.api.correctionQuota();
+      if (!mounted) return;
+      setState(() => _quota = quota);
+    } catch (_) {
+      // Kuota opsional di UI; server tetap menegakkan batas saat submit.
+    }
   }
 
   @override
@@ -195,6 +212,12 @@ class _CorrectionFormScreenState extends State<CorrectionFormScreen> {
   }
 
   Future<void> _submit() async {
+    if (_quotaExhausted) {
+      setState(() {
+        _error = 'Batas pengajuan revisi bulan ini sudah tercapai.';
+      });
+      return;
+    }
     final reason = _reason.text.trim();
     if (reason.length < _minReasonLength) {
       setState(() {
@@ -281,6 +304,39 @@ class _CorrectionFormScreenState extends State<CorrectionFormScreen> {
               'Ajukan koreksi absensi yang terlewat atau salah waktu.',
               style: TextStyle(fontSize: 12.5, color: AppColors.muted),
             ),
+            if (_quota != null) ...[
+              const SizedBox(height: 10),
+              Container(
+                key: const Key('correction-quota'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.tableHead,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppColors.line),
+                ),
+                child: Text(
+                  _quota!.isUnlimited
+                      ? 'Tidak terbatas (menunggu ACC admin)'
+                      : _quotaExhausted
+                      ? 'Kuota revisi bulan ini sudah habis '
+                            '(${_quota!.monthlyLimit} pengajuan).'
+                      : 'Sisa kuota revisi bulan ini: '
+                            '${_quota!.remainingThisMonth} dari '
+                            '${_quota!.monthlyLimit}.',
+                  key: const Key('correction-quota-text'),
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: _quotaExhausted
+                        ? AppColors.danger
+                        : AppColors.muted,
+                  ),
+                ),
+              ),
+            ],
             if (recorded) ...[
               const SizedBox(height: 10),
               Container(
@@ -489,7 +545,7 @@ class _CorrectionFormScreenState extends State<CorrectionFormScreen> {
               height: 52,
               child: FilledButton.icon(
                 key: const Key('correction-submit'),
-                onPressed: _submitting ? null : _submit,
+                onPressed: _submitting || _quotaExhausted ? null : _submit,
                 icon: _submitting
                     ? const SizedBox.square(
                         dimension: 18,

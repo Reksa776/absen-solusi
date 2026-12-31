@@ -34,7 +34,8 @@ export async function assertWorkspaceWriteLimit(
     | "workspace.switch"
     | "workspace.office"
     | "workspace.organization"
-    | "correction.bulk",
+    | "correction.bulk"
+    | "correction.submit",
 ): Promise<void> {
   const outcome = await enforceUserRateLimit({ userId, bucket });
   if (!outcome.allowed) {

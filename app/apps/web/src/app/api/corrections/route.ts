@@ -1,6 +1,6 @@
 import { getClientIp, jsonResponse, requirePermission, submitCorrection } from "@absensi/auth";
 
-import { handleRouteError } from "@/lib/api";
+import { assertWorkspaceWriteLimit, handleRouteError } from "@/lib/api";
 import { parseCorrectionSubmit } from "@/lib/correction-form";
 
 export const dynamic = "force-dynamic";
@@ -8,6 +8,7 @@ export const dynamic = "force-dynamic";
 export async function POST(request: Request): Promise<Response> {
   try {
     const { ctx } = await requirePermission(request, "workspace.read");
+    await assertWorkspaceWriteLimit(ctx.userId, "correction.submit");
     const payload = await parseCorrectionSubmit(request);
     const result = await submitCorrection({
       ctx,
