@@ -914,6 +914,9 @@ export async function reviewCorrection(input: ReviewCorrectionInput): Promise<Co
                 },
                 data: {
                   timestampServer: correction.requestedTimestamp,
+                  // Flutter mengurutkan aktivitas memakai clientCapturedAt bila
+                  // ada; samakan agar hasil ACC langsung terlihat di aplikasi.
+                  clientCapturedAt: correction.requestedTimestamp,
                   workDate: requestedWorkDate,
                 },
               });

@@ -152,7 +152,11 @@ export async function bulkCorrectAttendance(
               where: {
                 tenantId_id: { tenantId: input.ctx.tenantId, id: existing.id },
               },
-              data: { timestampServer: timestamp, isCorrection: true },
+              data: {
+                timestampServer: timestamp,
+                clientCapturedAt: timestamp,
+                isCorrection: true,
+              },
             });
             attendanceLogId = existing.id;
           } else {

@@ -35,8 +35,8 @@ export const CLIENT_TIMESTAMP_FUTURE_TOLERANCE_MS = 5 * 60_000;
 export const CLIENT_TIMESTAMP_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
 /** Selisih kecil ke depan tetap disimpan tetapi ditandai suspicious. */
 export const CLIENT_TIMESTAMP_SKEW_FLAG_MS = 2 * 60_000;
-/** Check-out H+1 boleh menutup sesi check-in yang masih terbuka dalam 24 jam. */
-export const OPEN_SESSION_MAX_HOURS = 24;
+/** Sesi check-in terbuka H sebelumnya boleh ditutup sampai 48 jam (H+1). */
+export const OPEN_SESSION_MAX_HOURS = 48;
 /** Foto hanya disajikan lewat endpoint ber-otorisasi, bukan direktori publik. */
 export const ATTENDANCE_PHOTO_URL_PREFIX = "/api/attendance/";
 
@@ -619,6 +619,8 @@ export async function recordAttendance(input: RecordAttendanceInput): Promise<At
         where: { memberId: input.ctx.memberId },
         select: {
           id: true,
+          type: true,
+          workDate: true,
           timestampServer: true,
           clientCapturedAt: true,
           latitude: true,
@@ -668,6 +670,24 @@ export async function recordAttendance(input: RecordAttendanceInput): Promise<At
           "ALREADY_CHECKED_IN",
           "Masih ada sesi check-in yang belum check-out",
         );
+      }
+      // Hari berganti tidak otomatis membuka sesi check-in baru: selama sesi
+      // CHECK_IN H sebelumnya masih terbuka dalam window shift, arahkan untuk
+      // menyelesaikan CHECK_OUT sesi tersebut lebih dulu.
+      if (input.type === "CHECK_IN" && previous?.type === "CHECK_IN") {
+        const previousEvent = previous.clientCapturedAt ?? previous.timestampServer;
+        const elapsed = eventTime.getTime() - previousEvent.getTime();
+        if (
+          elapsed >= 0 &&
+          elapsed <= OPEN_SESSION_MAX_HOURS * 3_600_000 &&
+          previous.workDate.getTime() < workDate.getTime()
+        ) {
+          throw new HttpError(
+            409,
+            "OPEN_SESSION_CHECKOUT_REQUIRED",
+            "Masih ada sesi check-in kemarin yang belum check-out. Selesaikan Presensi Keluar terlebih dahulu.",
+          );
+        }
       }
       if (input.type === "CHECK_OUT" && (!latest || latest.type !== "CHECK_IN")) {
         throw new HttpError(409, "NOT_CHECKED_IN", "Belum check-in untuk sesi ini");

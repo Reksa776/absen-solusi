@@ -41,7 +41,8 @@ class HistoryScreen extends StatefulWidget {
   State<HistoryScreen> createState() => _HistoryScreenState();
 }
 
-class _HistoryScreenState extends State<HistoryScreen> {
+class _HistoryScreenState extends State<HistoryScreen>
+    with WidgetsBindingObserver {
   List<AttendanceLog> _rows = const [];
   List<CorrectionRequest> _corrections = const [];
   String _period = 'WEEK';
@@ -52,14 +53,25 @@ class _HistoryScreenState extends State<HistoryScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     LiveSync.instance.addListener(_onLiveSync);
     _load();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     LiveSync.instance.removeListener(_onLiveSync);
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Setara visibilitychange di web: data aktivitas/koreksi dimuat ulang saat
+    // aplikasi kembali terlihat agar hasil ACC admin langsung tampil.
+    if (state == AppLifecycleState.resumed && mounted) {
+      unawaited(_load(silent: true));
+    }
   }
 
   void _onLiveSync() {
@@ -191,17 +203,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
             date: row.workDate ?? row.timestampServer,
             type: row.type,
             log: row,
-          ),
-        );
-      }
-      final last = rows.last;
-      if (last.isCheckIn) {
-        events.add(
-          _ActivityEvent(
-            date: last.workDate ?? last.timestampServer,
-            type: 'CHECK_OUT',
-            log: null,
-            sortAt: last.eventTime.add(const Duration(milliseconds: 1)),
           ),
         );
       }

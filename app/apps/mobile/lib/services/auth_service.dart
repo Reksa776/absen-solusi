@@ -432,6 +432,8 @@ String messageForApiError(ApiException error) {
       return 'Mock location terdeteksi. Matikan aplikasi lokasi palsu.';
     case 'ALREADY_CHECKED_IN':
       return 'Masih ada sesi check-in yang belum check-out.';
+    case 'OPEN_SESSION_CHECKOUT_REQUIRED':
+      return 'Sesi check-in kemarin belum check-out. Selesaikan Presensi Keluar terlebih dahulu.';
     case 'DEVICE_REQUIRED':
       return 'Identitas perangkat tidak terbaca. Login ulang dari aplikasi.';
     case 'IDEMPOTENCY_KEY_REQUIRED':

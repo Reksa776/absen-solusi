@@ -478,6 +478,7 @@ test("C-HTTP-7: approve memperbarui log lama + audit {from, to}", async () => {
 
   const updated = await db.attendanceLog.findUniqueOrThrow({ where: { id: logId } });
   assert.equal(updated.timestampServer.toISOString(), "2026-11-17T02:30:00.000Z");
+  assert.equal(updated.clientCapturedAt.toISOString(), "2026-11-17T02:30:00.000Z");
   assert.equal(updated.workDate.toISOString(), "2026-11-17T00:00:00.000Z");
 
   const audit = await db.auditLog.findFirstOrThrow({

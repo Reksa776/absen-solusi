@@ -4,6 +4,7 @@ import 'package:absensi_mobile/api/api_client.dart';
 import 'package:absensi_mobile/screens/history_screen.dart';
 import 'package:absensi_mobile/screens/correction_form_screen.dart';
 import 'package:absensi_mobile/services/auth_service.dart';
+import 'package:absensi_mobile/services/live_sync.dart';
 import 'package:absensi_mobile/services/token_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -24,7 +25,10 @@ Map<String, dynamic> sessionJson() => {
   ],
 };
 
-Future<AuthService> authWith(Future<http.Response> Function() history) async {
+Future<AuthService> authWith(
+  Future<http.Response> Function() history, {
+  Future<http.Response> Function()? corrections,
+}) async {
   final auth = AuthService(
     api: ApiClient(
       baseUrl: 'https://absensi.test',
@@ -35,7 +39,8 @@ Future<AuthService> authWith(Future<http.Response> Function() history) async {
         }
         if (request.url.path == '/api/attendance/me') return history();
         if (request.url.path == '/api/corrections/me') {
-          return http.Response(jsonEncode({'corrections': []}), 200);
+          return corrections?.call() ??
+              http.Response(jsonEncode({'corrections': []}), 200);
         }
         return http.Response('{}', 404);
       }),
@@ -281,7 +286,7 @@ void main() {
     expect(find.byKey(const Key('correction-check-in')), findsNothing);
   });
 
-  testWidgets('check-in tanpa check-out tetap punya kartu Keluar kosong', (
+  testWidgets('hari dengan 1 log hanya menampilkan 1 aktivitas tanpa log kosong', (
     tester,
   ) async {
     const timestamp = '2026-11-19T03:00:00.000Z';
@@ -297,14 +302,70 @@ void main() {
     await tester.pumpWidget(shell(HistoryScreen(auth: auth)));
     await tester.pumpAndSettle();
 
+    expect(find.byKey(const Key('history-card-CHECK_IN-a1')), findsOneWidget);
     expect(
       find.byKey(Key('history-card-CHECK_OUT-$day-check-out')),
-      findsOneWidget,
+      findsNothing,
     );
-    expect(find.text('—'), findsOneWidget);
-    await tester.tap(find.byKey(Key('history-revise-$day-check-out')));
+    expect(find.text('Masuk'), findsOneWidget);
+    expect(find.text('Keluar'), findsNothing);
+    expect(find.text('—'), findsNothing);
+    // Satu aktivitas tetap bisa diajukan revisi.
+    await tester.tap(find.byKey(const Key('history-revise-a1')));
     await tester.pumpAndSettle();
-    expect(find.text('Revisi Presensi Keluar'), findsOneWidget);
+    expect(find.text('Revisi Presensi Masuk'), findsOneWidget);
+  });
+
+  testWidgets('revisi APPROVED memperbarui jam aktivitas setelah refresh', (
+    tester,
+  ) async {
+    const oldTime = '2026-11-19T02:10:00.000Z';
+    const newTime = '2026-11-19T03:25:00.000Z';
+    var approved = false;
+    final auth = await authWith(
+      () async => http.Response(
+        jsonEncode({
+          'attendance': [
+            {
+              ...attendanceRow('a1', 'CHECK_IN', approved ? newTime : oldTime),
+              'clientCapturedAt': approved ? newTime : oldTime,
+            },
+          ],
+        }),
+        200,
+      ),
+      corrections: () async => http.Response(
+        jsonEncode({
+          'corrections': approved
+              ? [
+                  {
+                    'id': 'c1',
+                    'memberId': 'm1',
+                    'attendanceLogId': 'a1',
+                    'requestType': 'CHECK_IN',
+                    'requestedTimestamp': newTime,
+                    'reason': 'Revisi jam masuk karena jam server',
+                    'status': 'APPROVED',
+                    'createdAt': '2026-11-19T04:00:00.000Z',
+                  },
+                ]
+              : [],
+        }),
+        200,
+      ),
+    );
+    await tester.pumpWidget(shell(HistoryScreen(auth: auth)));
+    await tester.pumpAndSettle();
+    expect(find.text(localTime(oldTime)), findsOneWidget);
+    expect(find.text('Revisi: Disetujui'), findsNothing);
+
+    approved = true;
+    LiveSync.instance.pulse();
+    await tester.pumpAndSettle();
+
+    expect(find.text(localTime(oldTime)), findsNothing);
+    expect(find.text(localTime(newTime)), findsOneWidget);
+    expect(find.text('Revisi: Disetujui'), findsOneWidget);
   });
 
   testWidgets('riwayat kosong menampilkan empty state', (tester) async {

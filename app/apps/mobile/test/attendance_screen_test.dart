@@ -391,6 +391,34 @@ void main() {
     expect(find.text('Presensi Masuk'), findsNothing);
   });
 
+  testWidgets('lupa check-out kemarin lebih dari 24 jam tetap mengarahkan Presensi Keluar', (
+    tester,
+  ) async {
+    final now = DateTime.now().toUtc();
+    final checkInAt = now.subtract(const Duration(hours: 30));
+    final mock = AttendanceMock(
+      attendance: [
+        {
+          'id': 'a1',
+          'type': 'CHECK_IN',
+          'workDate': checkInAt.toIso8601String().substring(0, 10),
+          'timestampServer': checkInAt.toIso8601String(),
+          'distanceMeters': 3,
+          'accuracyMeters': 5,
+          'isSuspicious': false,
+          'photoUrl': '',
+        },
+      ],
+    );
+    await mock.init();
+    await tester.pumpWidget(shell(HomeScreen(auth: mock.auth)));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Presensi Keluar'), findsOneWidget);
+    expect(find.text('Presensi Masuk'), findsNothing);
+    expect(find.byKey(const Key('attendance-prev-session')), findsOneWidget);
+  });
+
   testWidgets('GPS akurasi buruk memblokir pengiriman dan kamera', (
     tester,
   ) async {

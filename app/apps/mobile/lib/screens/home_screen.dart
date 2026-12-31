@@ -74,6 +74,10 @@ String _shortDate(DateTime value) {
 
 String _zoneLabel(String timezone) => indonesiaZoneLabel(timezone);
 
+/// Sesi CHECK_IN terbuka dari hari sebelumnya masih bisa ditutup CHECK_OUT
+/// sampai 48 jam (selaras dengan OPEN_SESSION_MAX_HOURS di server).
+const Duration _openSessionWindow = Duration(hours: 48);
+
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
     super.key,
@@ -435,8 +439,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   bool _withinActiveWindow(DateTime at, DateTime now) {
     final age = now.difference(at);
-    return age >= const Duration(minutes: -5) &&
-        age <= const Duration(hours: 24);
+    return age >= const Duration(minutes: -5) && age <= _openSessionWindow;
   }
 
   List<({String type, DateTime at, String workMode, String? reason})>
@@ -481,10 +484,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return items.last.type == 'CHECK_IN' ? 'CHECK_OUT' : 'CHECK_IN';
   }
 
-  ({String workMode, String? reason})? get _activeSessionMode {
+  ({String type, DateTime at, String workMode, String? reason})?
+  get _openSession {
     final items = _attendanceEvents;
     if (items.isEmpty || items.last.type != 'CHECK_IN') return null;
-    final latest = items.last;
+    return items.last;
+  }
+
+  ({String workMode, String? reason})? get _activeSessionMode {
+    final latest = _openSession;
+    if (latest == null) return null;
     return (workMode: latest.workMode, reason: latest.reason);
   }
 
@@ -1761,6 +1770,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final tolerance =
         day?.lateToleranceMinutes ?? schedule?.lateToleranceMinutes ?? 0;
     final checkIn = _firstOf((log) => log.isCheckIn);
+    final openSession = _openSession;
+    final previousOpenAt = openSession != null &&
+            !_isSameDay(openSession.at, DateTime.now())
+        ? openSession.at
+        : null;
+    final previousOpen = previousOpenAt != null;
     final broadcast = _broadcasts.isEmpty ? null : _broadcasts.first;
     final workspace = widget.auth.activeWorkspace;
     final email = widget.auth.user?.email ?? workspace?.name ?? 'Absensi';
@@ -1991,7 +2006,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   child: Row(
                     children: [
                       Icon(
-                        checkIn == null
+                        previousOpen
+                            ? Icons.logout
+                            : checkIn == null
                             ? Icons.login
                             : Icons.check_circle_outline,
                         size: 18,
@@ -2013,7 +2030,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             const SizedBox(height: 1),
                             Text(
                               checkIn == null
-                                  ? 'Belum Presensi Masuk'
+                                  ? previousOpen
+                                        ? 'Sesi kemarin belum check-out, '
+                                              '${_shortDate(dateTimeInZone(previousOpenAt, zone))} '
+                                              '(${_timeText(dateTimeInZone(previousOpenAt, zone))} ${_zoneLabel(zone)})'
+                                        : 'Belum Presensi Masuk'
                                   : 'Presensi Masuk, '
                                         '${_shortDate(checkIn.workDate ?? dateTimeInZone(checkIn.eventTime, zone))} '
                                         '(${_timeText(dateTimeInZone(checkIn.eventTime, zone))} ${_zoneLabel(zone)})',
@@ -2322,6 +2343,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Widget _buildStickyCta() {
     final action = _nextAction;
+    final openSession = _openSession;
+    final zone = _schedule?.timezone ?? _office?.timezone ?? 'Asia/Jakarta';
+    final previousSessionAt =
+        action == 'CHECK_OUT' &&
+            openSession != null &&
+            !_isSameDay(openSession.at, DateTime.now())
+        ? openSession.at
+        : null;
     final busy = _locating || _submitting;
     final blocked = _deviceBlocked;
     final label = blocked
@@ -2342,6 +2371,37 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (previousSessionAt != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.info_outline,
+                    size: 13,
+                    color: AppColors.yellowInk,
+                  ),
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Text(
+                      'Sesi kemarin belum check-out '
+                      '(${_shortDate(dateTimeInZone(previousSessionAt, zone))} · '
+                      '${_timeText(dateTimeInZone(previousSessionAt, zone))}). '
+                      'Tekan Presensi Keluar untuk menutup sesi tersebut.',
+                      key: const Key('attendance-prev-session'),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 9.5,
+                        height: 1.25,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.yellowInk,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           Row(
             children: [
               Expanded(

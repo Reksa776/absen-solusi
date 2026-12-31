@@ -456,6 +456,29 @@ test("A14: check-out pagi H+1 menutup sesi check-in terbuka walau tanpa Pola Ker
   assert.equal(checkOut.workDate, "2026-11-20");
 });
 
+test("A17: check-in baru ditolak saat sesi check-in kemarin masih terbuka", async () => {
+  const tenant = await tenantWithOffice("Open Session Guard");
+  const checkIn = await record(tenant.ctx, {
+    now: new Date("2026-11-20T15:00:00.000Z"),
+  });
+  assert.equal(checkIn.workDate, "2026-11-20");
+  await rejectsWith(
+    () => record(tenant.ctx, { now: new Date("2026-11-21T02:00:00.000Z") }),
+    409,
+    "OPEN_SESSION_CHECKOUT_REQUIRED",
+  );
+  const checkOut = await record(tenant.ctx, {
+    type: "CHECK_OUT",
+    now: new Date("2026-11-21T02:05:00.000Z"),
+  });
+  assert.equal(checkOut.workDate, "2026-11-20");
+  const next = await record(tenant.ctx, {
+    now: new Date("2026-11-21T02:10:00.000Z"),
+  });
+  assert.equal(next.type, "CHECK_IN");
+  assert.equal(next.workDate, "2026-11-21");
+});
+
 test("A15: sinkronisasi offline memakai client_captured_at sebagai workDate", async () => {
   const tenant = await tenantWithOffice("Offline Date");
   const result = await record(tenant.ctx, {
