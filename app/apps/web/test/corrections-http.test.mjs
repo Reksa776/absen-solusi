@@ -331,9 +331,9 @@ test("C-HTTP-3B: revisi parsial check-out mempertahankan jam check-in", async ()
   assert.equal(checkOut.timestampServer.toISOString(), "2026-11-15T11:00:00.000Z");
 });
 
-test("C-HTTP-4: batas kuota bulanan revisi ditegakkan di server", async () => {
+test("C-HTTP-4: kuota bulanan dari env diabaikan; pengajuan beruntun selalu diterima", async () => {
   const repeated = await seedMember(db, tenantA.tenantId, tenantA.roles.VIEWER);
-  for (let index = 0; index < 5; index += 1) {
+  for (let index = 0; index < 6; index += 1) {
     const result = await submitJson(
       repeated.token,
       validBody({
@@ -343,18 +343,9 @@ test("C-HTTP-4: batas kuota bulanan revisi ditegakkan di server", async () => {
     );
     assert.equal(result.response.status, 201, JSON.stringify(result.body));
   }
-  const overLimit = await submitJson(
-    repeated.token,
-    validBody({
-      requestedTimestamp: daysAgo(10).toISOString(),
-      reason: "Pengajuan revisi keenam pada bulan yang sama",
-    }),
-  );
-  assert.equal(overLimit.response.status, 400);
-  assert.equal(overLimit.body.error.code, "REVISION_LIMIT_EXCEEDED");
   assert.equal(
     await db.correctionRequest.count({ where: { memberId: repeated.memberId } }),
-    5,
+    6,
   );
 });
 

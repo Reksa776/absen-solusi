@@ -200,8 +200,9 @@ class AuthService extends ChangeNotifier {
     _error = null;
   }
 
-  /// Verifikasi ulang sesi ke server. Kegagalan jaringan tidak menghapus sesi;
-  /// hanya respons 401/403 yang mengakhiri sesi lokal.
+  /// Verifikasi ulang sesi ke server. Kegagalan jaringan tidak menghapus sesi.
+  /// Bila server menjawab 401, ApiClient otomatis mencoba refresh token sekali
+  /// sebelum menyerah; sesi lokal hanya dihapus bila sesi benar-benar dicabut.
   Future<void> refreshSession() async {
     if (!isAuthenticated || _busy) return;
     try {

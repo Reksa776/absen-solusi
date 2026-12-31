@@ -168,6 +168,88 @@ void main() {
     expect(auth.isOfflineSession, isFalse);
   });
 
+  test('401 saat verifikasi sesi memicu refresh token sekali sebelum logout', () async {
+    final tokenStore = MemoryTokenStore();
+    await tokenStore.write('token-lama');
+    final sessionStore = SessionStore(storage: MemorySessionKeyValueStore());
+    var refreshCalls = 0;
+    var meCalls = 0;
+    final auth = AuthService(
+      api: ApiClient(
+        baseUrl: 'https://absensi.test',
+        tokenStore: tokenStore,
+        client: MockClient((request) async {
+          if (request.url.path == '/api/auth/refresh') {
+            refreshCalls += 1;
+            return http.Response(
+              jsonEncode({'ok': true, 'token': 'token-baru'}),
+              200,
+            );
+          }
+          if (request.url.path == '/api/auth/me') {
+            meCalls += 1;
+            if (request.headers['authorization'] != 'Bearer token-baru') {
+              return http.Response(
+                jsonEncode({
+                  'error': {'code': 'UNAUTHENTICATED', 'message': 'Sesi tidak valid'},
+                }),
+                401,
+              );
+            }
+            return http.Response(jsonEncode(profileJson()), 200);
+          }
+          return http.Response(jsonEncode({'ok': true}), 200);
+        }),
+      ),
+      sessionStore: sessionStore,
+    );
+
+    expect(await auth.restore(), isTrue);
+    expect(refreshCalls, 1);
+    expect(meCalls, 2);
+    expect(await tokenStore.read(), 'token-baru');
+    expect(auth.isAuthenticated, isTrue);
+  });
+
+  test('401 dan refresh gagal mencabut sesi lokal', () async {
+    final tokenStore = MemoryTokenStore();
+    await tokenStore.write('token-lama');
+    final sessionStore = SessionStore(storage: MemorySessionKeyValueStore());
+    var refreshCalls = 0;
+    final auth = AuthService(
+      api: ApiClient(
+        baseUrl: 'https://absensi.test',
+        tokenStore: tokenStore,
+        client: MockClient((request) async {
+          if (request.url.path == '/api/auth/refresh') {
+            refreshCalls += 1;
+            return http.Response(
+              jsonEncode({
+                'error': {'code': 'UNAUTHENTICATED', 'message': 'Sesi dicabut'},
+              }),
+              401,
+            );
+          }
+          if (request.url.path == '/api/auth/me') {
+            return http.Response(
+              jsonEncode({
+                'error': {'code': 'UNAUTHENTICATED', 'message': 'Sesi tidak valid'},
+              }),
+              401,
+            );
+          }
+          return http.Response('{}', 404);
+        }),
+      ),
+      sessionStore: sessionStore,
+    );
+
+    expect(await auth.restore(), isFalse);
+    expect(refreshCalls, 1);
+    expect(auth.isAuthenticated, isFalse);
+    expect(await tokenStore.read(), isNull);
+  });
+
   testWidgets('tidak terpental ke login saat offline dengan sesi aktif', (
     tester,
   ) async {

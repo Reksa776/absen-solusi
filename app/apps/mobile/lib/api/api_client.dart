@@ -113,6 +113,53 @@ class ApiClient {
 
   Future<String?> readToken() => _tokenStore.read();
 
+  Future<String?>? _refreshInFlight;
+
+  /// Perpanjang sesi di server (sliding renewal). Mengembalikan token aktif,
+  /// atau null bila sesi sudah dicabut/tidak valid. Permintaan paralel berbagi
+  /// satu panggilan refresh agar tidak saling menimpa.
+  Future<String?> tryRefreshSession() {
+    final inFlight = _refreshInFlight;
+    if (inFlight != null) return inFlight;
+    final future = _performRefreshSession();
+    _refreshInFlight = future.whenComplete(() {
+      _refreshInFlight = null;
+    });
+    return _refreshInFlight!;
+  }
+
+  Future<String?> _performRefreshSession() async {
+    final token = await _tokenStore.read();
+    if (token == null || token.isEmpty) return null;
+    final identity = await _deviceIdentityService.resolve();
+    final response = await _client.post(
+      Uri.parse('$baseUrl/api/auth/refresh'),
+      headers: {'authorization': 'Bearer $token', ...identity.headers},
+    );
+    if (response.statusCode == 401 || response.statusCode == 403) return null;
+    final json = _decodeObject(response);
+    final next = json['token'];
+    if (next is String && next.isNotEmpty && next != token) {
+      await _tokenStore.write(next);
+    }
+    return next is String && next.isNotEmpty ? next : token;
+  }
+
+  String _bearerToken(Map<String, String> headers) {
+    final authorization = headers['authorization'] ?? '';
+    return authorization.startsWith('Bearer ') ? authorization.substring(7) : '';
+  }
+
+  /// Coba refresh sekali; kegagalan jaringan tidak melempar error ke pemanggil
+  /// agar respons 401 asli tetap dilaporkan.
+  Future<String?> _tryRefreshForRetry() async {
+    try {
+      return await tryRefreshSession();
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> clearToken() async {
     await _tokenStore.clear();
     try {
@@ -184,17 +231,21 @@ class ApiClient {
 
   Future<http.Response> _get(Uri uri, {Map<String, String>? headers}) async {
     final requestHeaders = headers ?? await _authHeaders();
-    // Keep session verification authoritative; AuthService already restores a
-    // locally validated session when this endpoint cannot be reached.
-    if (uri.path.endsWith('/api/auth/me')) {
-      return _client.get(uri, headers: requestHeaders);
-    }
-    final authorization = requestHeaders['authorization'] ?? '';
-    final token = authorization.startsWith('Bearer ')
-        ? authorization.substring(7)
-        : '';
+    // Cache offline tidak dipakai untuk verifikasi sesi; respons server tetap
+    // otoritatif. Bila 401, coba refresh token sekali lalu ulangi request.
+    final skipCache = uri.path.endsWith('/api/auth/me');
+    var token = _bearerToken(requestHeaders);
     try {
-      final response = await _client.get(uri, headers: requestHeaders);
+      var response = await _client.get(uri, headers: requestHeaders);
+      if (response.statusCode == 401 && token.isNotEmpty) {
+        final refreshed = await _tryRefreshForRetry();
+        if (refreshed != null) {
+          final retryHeaders = await _authHeaders();
+          token = _bearerToken(retryHeaders);
+          response = await _client.get(uri, headers: retryHeaders);
+        }
+      }
+      if (skipCache) return response;
       if (response.statusCode >= 200 &&
           response.statusCode < 300 &&
           token.isNotEmpty) {
@@ -216,7 +267,7 @@ class ApiClient {
           error is TimeoutException ||
           error is HttpException ||
           error is http.ClientException;
-      if (!networkFailure || token.isEmpty) rethrow;
+      if (!networkFailure || token.isEmpty || skipCache) rethrow;
       final cached = await _readCached(uri, token);
       if (cached != null) return cached;
       rethrow;
@@ -450,8 +501,8 @@ class ApiClient {
       attachmentFilename: proofFilename,
       attachmentContentType: proofContentType,
       send: () async {
-        if (proofBytes == null) {
-          final response = await _client.post(
+        Future<http.Response> sendJson() async {
+          return _client.post(
             Uri.parse('$baseUrl/api/corrections'),
             headers: {
               ...await _authHeaders(json: true),
@@ -459,25 +510,38 @@ class ApiClient {
             },
             body: jsonEncode(fields),
           );
-          return CorrectionRequest.fromJson(_decodeObject(response));
         }
-        final request = http.MultipartRequest(
-          'POST',
-          Uri.parse('$baseUrl/api/corrections'),
-        );
-        request.headers.addAll(await _authHeaders());
-        request.headers['idempotency-key'] = key;
-        request.fields.addAll(fields);
-        request.files.add(
-          http.MultipartFile.fromBytes(
-            'proof',
-            proofBytes,
-            filename: proofFilename,
-            contentType: MediaType.parse(proofContentType),
-          ),
-        );
-        final streamed = await _client.send(request);
-        final response = await http.Response.fromStream(streamed);
+        Future<http.Response> sendMultipart() async {
+          final request = http.MultipartRequest(
+            'POST',
+            Uri.parse('$baseUrl/api/corrections'),
+          );
+          request.headers.addAll(await _authHeaders());
+          request.headers['idempotency-key'] = key;
+          request.fields.addAll(fields);
+          request.files.add(
+            http.MultipartFile.fromBytes(
+              'proof',
+              proofBytes!,
+              filename: proofFilename,
+              contentType: MediaType.parse(proofContentType),
+            ),
+          );
+          final streamed = await _client.send(request);
+          return http.Response.fromStream(streamed);
+        }
+        var response = await (proofBytes == null
+            ? sendJson()
+            : sendMultipart());
+        if (response.statusCode == 401) {
+          // Idempotency key sama: aman mengulang setelah refresh token.
+          final refreshed = await _tryRefreshForRetry();
+          if (refreshed != null) {
+            response = await (proofBytes == null
+                ? sendJson()
+                : sendMultipart());
+          }
+        }
         return CorrectionRequest.fromJson(_decodeObject(response));
       },
     );

@@ -2,7 +2,13 @@ import { createTenantContext, resolveMemberPermissions, systemDb, type TenantCon
 
 import { CSRF_COOKIE, CSRF_HEADER, csrfTokenMatches } from "./csrf.js";
 import { enforceUserRateLimit } from "./rate-limit.js";
-import { cookiesRequireSecure, sessionCookieName, validateSession, type AuthSession } from "./session.js";
+import {
+  cookiesRequireSecure,
+  SESSION_ABSOLUTE_TTL_MS,
+  sessionCookieName,
+  validateSession,
+  type AuthSession,
+} from "./session.js";
 
 export class HttpError extends Error {
   readonly status: number;
@@ -106,7 +112,12 @@ export function parseCookies(header: string | null | undefined): Record<string, 
   return out;
 }
 
-export function sessionCookie(token: string, maxAgeSeconds = 7 * 24 * 60 * 60): string {
+const SESSION_COOKIE_MAX_AGE_SECONDS = Math.floor(SESSION_ABSOLUTE_TTL_MS / 1000);
+
+export function sessionCookie(
+  token: string,
+  maxAgeSeconds = SESSION_COOKIE_MAX_AGE_SECONDS,
+): string {
   return serializeCookie(sessionCookieName(), token, {
     httpOnly: true,
     secure: cookiesRequireSecure(),
@@ -125,7 +136,7 @@ export function csrfCookie(token: string): string {
     httpOnly: false,
     secure: cookiesRequireSecure(),
     sameSite: "lax",
-    maxAgeSeconds: 7 * 24 * 60 * 60,
+    maxAgeSeconds: SESSION_COOKIE_MAX_AGE_SECONDS,
   });
 }
 

@@ -51,41 +51,26 @@ function positiveEnvInt(name: string, fallback: number): number {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-function nonNegativeEnvInt(name: string, fallback: number): number {
-  const raw = process.env[name];
-  if (raw === undefined || raw.trim() === "") return fallback;
-  const parsed = Number(raw);
-  return Number.isInteger(parsed) && parsed >= 0 ? parsed : fallback;
-}
-
 /** Dibaca per request agar konfigurasi env dapat diubah tanpa restart modul. */
 export function revisionWindowDays(): number {
   return positiveEnvInt("REVISION_WINDOW_DAYS", REVISION_WINDOW_DAYS_DEFAULT);
 }
 
 /**
- * Batas pengajuan per member per bulan. Nilai 0 berarti tidak terbatas;
- * pengajuan tetap melewati approval admin.
+ * Kuota bulanan dinonaktifkan: pengajuan revisi tidak dibatasi jumlahnya.
+ * Nilai env apa pun (termasuk negatif/kosong/0) diabaikan; validasi akhir
+ * tetap lewat approval admin.
  */
 export function revisionMonthlyLimit(): number {
-  return nonNegativeEnvInt("REVISION_MONTHLY_LIMIT", REVISION_MONTHLY_LIMIT_DEFAULT);
+  return 0;
 }
 
 /**
- * Bolehkan lebih dari satu revisi aktif (PENDING/APPROVED) untuk absensi
- * yang sama. Default true agar tidak memblokir pengajuan; set
- * ALLOW_MULTIPLE_ACTIVE_CORRECTIONS=false untuk mengaktifkan guard 409.
+ * Pengajuan revisi berulang pada absensi/tanggal yang sama selalu boleh.
+ * Guard duplikat 409 dinonaktifkan; flag env lama diabaikan.
  */
 export function allowMultipleActiveCorrections(): boolean {
-  const raw = (process.env.ALLOW_MULTIPLE_ACTIVE_CORRECTIONS ?? "").trim().toLowerCase();
-  if (["0", "false", "no", "off"].includes(raw)) return false;
   return true;
-}
-
-function addDaysToKey(dayKey: string, days: number): string {
-  const date = new Date(`${dayKey}T00:00:00.000Z`);
-  date.setUTCDate(date.getUTCDate() + days);
-  return date.toISOString().slice(0, 10);
 }
 
 /** Rentang bulan berjalan dalam timezone member untuk hitungan kuota. */
@@ -449,23 +434,6 @@ export async function submitCorrection(
             `Revisi hanya dapat diajukan maksimal ${windowDays} hari ke belakang`,
           );
         }
-        const monthLimit = revisionMonthlyLimit();
-        if (monthLimit > 0) {
-          const { monthStart, monthEnd } = monthWindow(todayKey, timezone);
-          const submittedThisMonth = await tx.correctionRequest.count({
-            where: {
-              memberId: input.ctx.memberId,
-              createdAt: { gte: monthStart, lt: monthEnd },
-            },
-          });
-          if (submittedThisMonth >= monthLimit) {
-            throw new HttpError(
-              400,
-              "REVISION_LIMIT_EXCEEDED",
-              "Batas pengajuan revisi bulan ini sudah tercapai",
-            );
-          }
-        }
         // Periode yang payroll-nya sudah difinalkan/dibayar bersifat terkunci.
         const requestedYear = Number(requestedDayKey.slice(0, 4));
         const requestedMonth = Number(requestedDayKey.slice(5, 7));
@@ -485,32 +453,6 @@ export async function submitCorrection(
               lockedPayroll.status === "PAID" ? "sudah dibayar" : "sudah difinalkan"
             }`,
           );
-        }
-        // Guard duplikat per absensi/tanggal bersifat opsional lewat
-        // ALLOW_MULTIPLE_ACTIVE_CORRECTIONS=false.
-        if (!allowMultipleActiveCorrections()) {
-          const dayStart = zonedStartOfDayUtc(requestedDayKey, timezone);
-          const dayEnd = zonedStartOfDayUtc(addDaysToKey(requestedDayKey, 1), timezone);
-          const duplicate = await tx.correctionRequest.findFirst({
-            where: {
-              memberId: input.ctx.memberId,
-              requestType,
-              status: { in: ["PENDING", "APPROVED"] },
-              ...(input.attendanceLogId
-                ? { attendanceLogId: input.attendanceLogId }
-                : { requestedTimestamp: { gte: dayStart, lt: dayEnd } }),
-            },
-            select: { status: true },
-          });
-          if (duplicate) {
-            throw new HttpError(
-              409,
-              "REVISION_ALREADY_EXISTS",
-              duplicate.status === "APPROVED"
-                ? "Absensi ini sudah direvisi dan disetujui"
-                : "Masih ada pengajuan revisi yang menunggu persetujuan untuk absensi ini",
-            );
-          }
         }
         let originalTimestamp: Date | null = null;
         if (!input.attendanceLogId) {
@@ -661,20 +603,18 @@ export async function getCorrectionQuota(input: {
     const timezone = await memberTimezone(db, input.ctx.memberId);
     const todayKey = zonedDateKey(now, timezone);
     const { monthStart, monthEnd } = monthWindow(todayKey, timezone);
-    const monthlyLimit = revisionMonthlyLimit();
     const usedThisMonth = await db.correctionRequest.count({
       where: {
         memberId: input.ctx.memberId,
         createdAt: { gte: monthStart, lt: monthEnd },
       },
     });
-    const unlimited = monthlyLimit === 0;
     return {
-      monthlyLimit,
+      monthlyLimit: 0,
       usedThisMonth,
-      remainingThisMonth: unlimited ? 0 : Math.max(0, monthlyLimit - usedThisMonth),
+      remainingThisMonth: 0,
       windowDays: revisionWindowDays(),
-      unlimited,
+      unlimited: true,
     };
   });
 }

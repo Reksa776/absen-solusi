@@ -21,6 +21,9 @@ export const API_RATE_LIMIT = 300;
 export const API_RATE_WINDOW_MS = 60 * 1000;
 export const WORKSPACE_MUTATION_RATE_LIMIT = 30;
 export const WORKSPACE_MUTATION_RATE_WINDOW_MS = 60 * 1000;
+// Pengajuan revisi wajar bisa beruntun; bucket terpisah dan lebih longgar.
+export const CORRECTION_SUBMIT_RATE_LIMIT = 120;
+export const CORRECTION_SUBMIT_RATE_WINDOW_MS = 60 * 1000;
 export const REGISTER_RATE_LIMIT = 5;
 export const REGISTER_RATE_WINDOW_MS = 60 * 60 * 1000;
 
@@ -162,8 +165,17 @@ export async function enforceUserRateLimit(input: {
   const limiter = input.limiter ?? getLoginRateLimiter();
   const now = input.now ?? new Date();
   const isApi = input.bucket === "api";
-  const limit = isApi ? API_RATE_LIMIT : WORKSPACE_MUTATION_RATE_LIMIT;
-  const windowMs = isApi ? API_RATE_WINDOW_MS : WORKSPACE_MUTATION_RATE_WINDOW_MS;
+  const isCorrectionSubmit = input.bucket === "correction.submit";
+  const limit = isApi
+    ? API_RATE_LIMIT
+    : isCorrectionSubmit
+      ? CORRECTION_SUBMIT_RATE_LIMIT
+      : WORKSPACE_MUTATION_RATE_LIMIT;
+  const windowMs = isApi
+    ? API_RATE_WINDOW_MS
+    : isCorrectionSubmit
+      ? CORRECTION_SUBMIT_RATE_WINDOW_MS
+      : WORKSPACE_MUTATION_RATE_WINDOW_MS;
   try {
     const decision = await limiter.consume(
       `${isApi ? "api" : "workspace"}:user:${input.userId}:${input.bucket}`,

@@ -58,6 +58,10 @@ export const API_ROUTE_POLICIES: Record<string, ApiRoutePolicy> = {
   },
   "/api/auth/csrf": { kind: "public", reason: "menerbitkan token double-submit" },
   "/api/auth/logout": { kind: "authenticated", reason: "mencabut sesi sendiri" },
+  "/api/auth/refresh": {
+    kind: "authenticated",
+    reason: "memperpanjang sesi aktif (sliding renewal)",
+  },
   "/api/auth/me": { kind: "authenticated", reason: "identitas sesi sendiri" },
   "/api/auth/active-workspace": {
     kind: "authenticated",

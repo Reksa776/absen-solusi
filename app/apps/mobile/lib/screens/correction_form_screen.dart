@@ -69,10 +69,6 @@ class _CorrectionFormScreenState extends State<CorrectionFormScreen> {
   CorrectionQuota? _quota;
 
   DateTime get _now => widget.now?.call() ?? DateTime.now();
-  bool get _quotaExhausted =>
-      _quota != null &&
-      !_quota!.isUnlimited &&
-      _quota!.remainingThisMonth <= 0;
   DateTime get _nowInZone => dateTimeInZone(_now, widget.timezone);
 
   @override
@@ -108,7 +104,7 @@ class _CorrectionFormScreenState extends State<CorrectionFormScreen> {
       if (!mounted) return;
       setState(() => _quota = quota);
     } catch (_) {
-      // Kuota opsional di UI; server tetap menegakkan batas saat submit.
+      // Status informatif saja; pengajuan tidak pernah diblokir oleh kuota.
     }
   }
 
@@ -212,12 +208,6 @@ class _CorrectionFormScreenState extends State<CorrectionFormScreen> {
   }
 
   Future<void> _submit() async {
-    if (_quotaExhausted) {
-      setState(() {
-        _error = 'Batas pengajuan revisi bulan ini sudah tercapai.';
-      });
-      return;
-    }
     final reason = _reason.text.trim();
     if (reason.length < _minReasonLength) {
       setState(() {
@@ -317,22 +307,13 @@ class _CorrectionFormScreenState extends State<CorrectionFormScreen> {
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(color: AppColors.line),
                 ),
-                child: Text(
-                  _quota!.isUnlimited
-                      ? 'Tidak terbatas (menunggu ACC admin)'
-                      : _quotaExhausted
-                      ? 'Kuota revisi bulan ini sudah habis '
-                            '(${_quota!.monthlyLimit} pengajuan).'
-                      : 'Sisa kuota revisi bulan ini: '
-                            '${_quota!.remainingThisMonth} dari '
-                            '${_quota!.monthlyLimit}.',
-                  key: const Key('correction-quota-text'),
+                child: const Text(
+                  'Tidak terbatas (menunggu ACC admin)',
+                  key: Key('correction-quota-text'),
                   style: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w600,
-                    color: _quotaExhausted
-                        ? AppColors.danger
-                        : AppColors.muted,
+                    color: AppColors.muted,
                   ),
                 ),
               ),
@@ -545,7 +526,7 @@ class _CorrectionFormScreenState extends State<CorrectionFormScreen> {
               height: 52,
               child: FilledButton.icon(
                 key: const Key('correction-submit'),
-                onPressed: _submitting || _quotaExhausted ? null : _submit,
+                onPressed: _submitting ? null : _submit,
                 icon: _submitting
                     ? const SizedBox.square(
                         dimension: 18,

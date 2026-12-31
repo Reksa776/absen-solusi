@@ -231,7 +231,7 @@ void main() {
     expect(raw, contains('filename="bukti.jpg"'));
   });
 
-  testWidgets('sisa kuota bulanan ditampilkan dan kuota habis menonaktifkan submit', (
+  testWidgets('status kuota lama tidak menonaktifkan submit dan tanpa peringatan habis', (
     tester,
   ) async {
     final mock = CorrectionMock(quotaRemaining: 0, quotaLimit: 1);
@@ -240,22 +240,25 @@ void main() {
 
     expect(find.byKey(const Key('correction-quota')), findsOneWidget);
     expect(
-      find.text('Kuota revisi bulan ini sudah habis (1 pengajuan).'),
+      find.text('Tidak terbatas (menunggu ACC admin)'),
       findsOneWidget,
     );
+    expect(find.textContaining('sudah habis'), findsNothing);
     final button = tester.widget<FilledButton>(
       find.byKey(const Key('correction-submit')),
     );
-    expect(button.onPressed, isNull);
+    expect(button.onPressed, isNotNull);
   });
 
-  testWidgets('sisa kuota tersedia ditampilkan di form', (tester) async {
+  testWidgets('sisa kuota dari server lama tetap ditampilkan sebagai tanpa batas', (
+    tester,
+  ) async {
     final mock = CorrectionMock(quotaRemaining: 2, quotaLimit: 3);
     await mock.init();
     await openForm(tester, mock.auth);
 
     expect(
-      find.text('Sisa kuota revisi bulan ini: 2 dari 3.'),
+      find.text('Tidak terbatas (menunggu ACC admin)'),
       findsOneWidget,
     );
   });

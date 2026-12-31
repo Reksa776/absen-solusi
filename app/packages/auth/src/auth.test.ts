@@ -14,11 +14,11 @@ import { registerBootstrap, loginWithPassword } from "./users.js";
 import {
   createSession,
   LAST_SEEN_THROTTLE_MS,
+  renewSession,
   revokeAllSessionsForUser,
   revokeSession,
   rotateSession,
   SESSION_ABSOLUTE_TTL_MS,
-  SESSION_IDLE_TIMEOUT_MS,
   validateSession,
 } from "./session.js";
 import {
@@ -216,7 +216,7 @@ test("B8: mode Bearer dan cookie menghasilkan tenant context yang sama", async (
   assert.deepEqual([...viaBearer.ctx.permissions], [...viaCookie.ctx.permissions]);
 });
 
-test("B9: TTL absolut 7 hari dan idle timeout 24 jam", async () => {
+test("B9: sesi tidak auto-logout karena waktu; hanya sesi dicabut yang ditolak", async () => {
   const tenant = await seedTenant(db);
   const base = new Date("2026-01-01T00:00:00Z");
   const { token } = await createSession({
@@ -226,16 +226,22 @@ test("B9: TTL absolut 7 hari dan idle timeout 24 jam", async () => {
   });
 
   assert.ok(await validateSession(token, { now: new Date(base.getTime() + 1000), touch: false }));
-  assert.equal(
-    await validateSession(token, { now: new Date(base.getTime() + SESSION_ABSOLUTE_TTL_MS + 1000), touch: false }),
-    null,
-  );
+  const longAfter = new Date(base.getTime() + SESSION_ABSOLUTE_TTL_MS + 30 * 24 * 60 * 60 * 1000);
+  assert.ok(await validateSession(token, { now: longAfter, touch: false }));
 
+  // Idle lama dan expiresAt lampau tetap diterima selama sesi belum dicabut.
   await db.session.updateMany({
     where: { userId: tenant.ownerUserId },
-    data: { lastSeenAt: new Date(base.getTime() - SESSION_IDLE_TIMEOUT_MS - 1000) },
+    data: {
+      lastSeenAt: new Date(base.getTime() - SESSION_ABSOLUTE_TTL_MS),
+      expiresAt: new Date(base.getTime() - 1000),
+    },
   });
-  assert.equal(await validateSession(token, { now: base, touch: false }), null);
+  assert.ok(await validateSession(token, { now: base, touch: false }));
+
+  const renewed = await renewSession(token, longAfter);
+  assert.ok(renewed);
+  assert.ok((renewed?.expiresAt.getTime() ?? 0) > longAfter.getTime());
 });
 
 test("B10: last_seen_at hanya diperbarui setelah throttle 1 jam", async () => {
@@ -272,7 +278,7 @@ test("B11: rotateSession mengganti token pada session yang sama; token lama dito
   assert.equal(await validateSession(token, { touch: false }), null);
   const next = await validateSession(rotated as string, { touch: false });
   assert.equal(next?.id, session.id);
-  assert.equal(next?.expiresAt.getTime(), session.expiresAt.getTime());
+  assert.ok((next?.expiresAt.getTime() ?? 0) >= session.expiresAt.getTime());
 });
 
 test("B12: revokeSession dan revokeAllSessionsForUser mencabut akses", async () => {

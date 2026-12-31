@@ -98,7 +98,8 @@ before(async () => {
       ...process.env,
       NODE_ENV: "production",
       S1_RATE_LIMITER: "memory",
-      REVISION_MONTHLY_LIMIT: "3",
+      // Nilai env lama sengaja diisi; harus diabaikan (tanpa kuota/duplikat).
+      REVISION_MONTHLY_LIMIT: "-1",
       REVISION_WINDOW_DAYS: "3650",
       ALLOW_MULTIPLE_ACTIVE_CORRECTIONS: "false",
     },
@@ -129,7 +130,7 @@ after(async () => {
   if (db) await db.$disconnect();
 });
 
-test("C-LIM-1: log wajib attendanceLogId, duplikat aktif ditolak, dan kuota bulanan ditegakkan", async () => {
+test("C-LIM-1: pengajuan berulang dan banyak tetap diterima; kuota/duplikat diabaikan", async () => {
   const missingLog = await submit(employee.token, validBody());
   assert.equal(missingLog.response.status, 400);
   assert.equal(missingLog.body.error.code, "ATTENDANCE_LOG_REQUIRED");
@@ -150,47 +151,26 @@ test("C-LIM-1: log wajib attendanceLogId, duplikat aktif ditolak, dan kuota bula
       reason: "Pengajuan revisi kedua untuk absensi yang sama",
     }),
   );
-  assert.equal(duplicate.response.status, 409);
-  assert.equal(duplicate.body.error.code, "REVISION_ALREADY_EXISTS");
+  assert.equal(duplicate.response.status, 201, JSON.stringify(duplicate.body));
+  assert.equal(duplicate.body.attendanceLogId, logId);
+
+  for (const [index, day] of [17, 16, 15, 14].entries()) {
+    const result = await submit(
+      employee.token,
+      validBody({
+        requestedTimestamp: `2026-11-${day}T02:00:00.000Z`,
+        reason: `Pengajuan revisi lanjutan nomor ${index + 2}`,
+      }),
+    );
+    assert.equal(result.response.status, 201, JSON.stringify(result.body));
+  }
   assert.equal(
     await db.correctionRequest.count({ where: { memberId: employee.memberId } }),
-    1,
-  );
-
-  const second = await submit(
-    employee.token,
-    validBody({
-      requestedTimestamp: "2026-11-17T02:00:00.000Z",
-      reason: "Pengajuan revisi kedua pada bulan yang sama",
-    }),
-  );
-  assert.equal(second.response.status, 201);
-
-  const third = await submit(
-    employee.token,
-    validBody({
-      requestedTimestamp: "2026-11-16T02:00:00.000Z",
-      reason: "Pengajuan revisi ketiga pada bulan yang sama",
-    }),
-  );
-  assert.equal(third.response.status, 201);
-
-  const overLimit = await submit(
-    employee.token,
-    validBody({
-      requestedTimestamp: "2026-11-15T02:00:00.000Z",
-      reason: "Pengajuan revisi keempat pada bulan yang sama",
-    }),
-  );
-  assert.equal(overLimit.response.status, 400);
-  assert.equal(overLimit.body.error.code, "REVISION_LIMIT_EXCEEDED");
-  assert.equal(
-    await db.correctionRequest.count({ where: { memberId: employee.memberId } }),
-    3,
+    6,
   );
 });
 
-test("C-LIM-2: submit bersamaan tidak dapat melewati kuota bulanan", async () => {
+test("C-LIM-2: submit bersamaan semuanya diterima tanpa batas bulanan", async () => {
   const racer = await seedMember(db, tenant.tenantId, tenant.roles.EMPLOYEE);
   const results = await Promise.all(
     [1, 2, 3, 4, 5].map((index) =>
@@ -205,16 +185,10 @@ test("C-LIM-2: submit bersamaan tidak dapat melewati kuota bulanan", async () =>
     ),
   );
   const created = results.filter((row) => row.response.status === 201);
-  const rejected = results.filter((row) => row.response.status === 400);
-  assert.equal(created.length, 3, JSON.stringify(results.map((row) => row.body)));
-  assert.equal(rejected.length, 2);
-  assert.equal(
-    rejected.every((row) => row.body.error.code === "REVISION_LIMIT_EXCEEDED"),
-    true,
-  );
+  assert.equal(created.length, 5, JSON.stringify(results.map((row) => row.body)));
   assert.equal(
     await db.correctionRequest.count({ where: { memberId: racer.memberId } }),
-    3,
+    5,
   );
 });
 
@@ -266,29 +240,34 @@ test("C-LIM-4: periode payroll FINALIZED mengunci pengajuan revisi", async () =>
   );
 });
 
-test("C-LIM-5: endpoint kuota mengembalikan sisa kuota bulanan member", async () => {
+test("C-LIM-5: endpoint kuota selalu melaporkan tanpa batas", async () => {
   const quotaMember = await seedMember(db, tenant.tenantId, tenant.roles.EMPLOYEE);
   const initial = await getQuota(quotaMember.token);
   assert.equal(initial.response.status, 200);
   assert.deepEqual(initial.body, {
-    monthlyLimit: 3,
+    monthlyLimit: 0,
     usedThisMonth: 0,
-    remainingThisMonth: 3,
+    remainingThisMonth: 0,
     windowDays: 3650,
-    unlimited: false,
+    unlimited: true,
   });
 
   const created = await submit(
     quotaMember.token,
     validBody({
       requestedTimestamp: "2026-11-11T02:00:00.000Z",
-      reason: "Pengajuan untuk memeriksa pengurangan sisa kuota",
+      reason: "Pengajuan untuk memeriksa status tanpa batas",
     }),
   );
   assert.equal(created.response.status, 201);
 
   const after = await getQuota(quotaMember.token);
   assert.equal(after.response.status, 200);
-  assert.equal(after.body.usedThisMonth, 1);
-  assert.equal(after.body.remainingThisMonth, 2);
+  assert.deepEqual(after.body, {
+    monthlyLimit: 0,
+    usedThisMonth: 1,
+    remainingThisMonth: 0,
+    windowDays: 3650,
+    unlimited: true,
+  });
 });

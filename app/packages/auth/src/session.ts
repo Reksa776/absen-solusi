@@ -2,8 +2,10 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 
 import { hashIp, systemDb } from "@absensi/database";
 
-export const SESSION_ABSOLUTE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-export const SESSION_IDLE_TIMEOUT_MS = 24 * 60 * 60 * 1000;
+/** Sesi sliding: masa berlaku diperpanjang saat sesi dipakai. */
+export const SESSION_ABSOLUTE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** Idle timeout dinonaktifkan; sesi tidak auto-logout karena waktu. */
+export const SESSION_IDLE_TIMEOUT_MS = 0;
 export const LAST_SEEN_THROTTLE_MS = 60 * 60 * 1000;
 
 export const SESSION_COOKIE_PROD = "__Host-aos_session";
@@ -86,8 +88,10 @@ export type ValidateSessionOptions = {
 };
 
 /**
- * Validasi token: revoked, TTL absolut 7 hari, idle 24 jam. last_seen_at
- * diperbarui paling sering sekali per jam (throttle).
+ * Validasi token: hanya sesi yang dicabut (logout/revoke) yang ditolak.
+ * Tidak ada logout otomatis karena idle atau batas waktu. Saat dipakai,
+ * last_seen_at dan expires_at diperpanjang (sliding) paling sering sekali
+ * per jam (throttle).
  */
 export async function validateSession(
   token: string,
@@ -102,13 +106,13 @@ export async function validateSession(
     where: { tokenHash: sessionTokenHash(token) },
   });
   if (!row || row.revokedAt) return null;
-  if (row.expiresAt.getTime() <= now.getTime()) return null;
-  if (now.getTime() - row.lastSeenAt.getTime() > SESSION_IDLE_TIMEOUT_MS) return null;
 
+  let expiresAt = row.expiresAt;
   if (options.touch !== false && now.getTime() - row.lastSeenAt.getTime() >= LAST_SEEN_THROTTLE_MS) {
+    expiresAt = new Date(now.getTime() + SESSION_ABSOLUTE_TTL_MS);
     await db.session.updateMany({
       where: { id: row.id, revokedAt: null },
-      data: { lastSeenAt: now },
+      data: { lastSeenAt: now, expiresAt },
     });
   }
 
@@ -117,7 +121,7 @@ export async function validateSession(
     userId: row.userId,
     activeTenantId: row.activeTenantId,
     lastSeenAt: row.lastSeenAt,
-    expiresAt: row.expiresAt,
+    expiresAt,
   };
 }
 
@@ -125,17 +129,46 @@ export async function validateSession(
  * Rotasi token pada session yang sama saat privilege berubah. TTL absolut
  * tidak diperpanjang. Token lama langsung tidak berlaku.
  */
+/**
+ * Perpanjang sesi aktif tanpa mengganti token (sliding renewal). Dipakai
+ * endpoint refresh web/mobile agar cookie dan masa berlaku ikut diperbarui.
+ */
+export async function renewSession(
+  token: string,
+  now: Date = new Date(),
+): Promise<AuthSession | null> {
+  if (!token || token.length > 512) return null;
+  const db = systemDb();
+  const row = await db.session.findUnique({
+    where: { tokenHash: sessionTokenHash(token) },
+  });
+  if (!row || row.revokedAt) return null;
+  const expiresAt = new Date(now.getTime() + SESSION_ABSOLUTE_TTL_MS);
+  await db.session.updateMany({
+    where: { id: row.id, revokedAt: null },
+    data: { lastSeenAt: now, expiresAt },
+  });
+  return {
+    id: row.id,
+    userId: row.userId,
+    activeTenantId: row.activeTenantId,
+    lastSeenAt: now,
+    expiresAt,
+  };
+}
+
 export async function rotateSession(token: string, now: Date = new Date()): Promise<string | null> {
   const db = systemDb();
   const row = await db.session.findUnique({
     where: { tokenHash: sessionTokenHash(token) },
   });
-  if (!row || row.revokedAt || row.expiresAt.getTime() <= now.getTime()) return null;
+  if (!row || row.revokedAt) return null;
 
   const nextToken = generateSessionToken();
+  const expiresAt = new Date(now.getTime() + SESSION_ABSOLUTE_TTL_MS);
   const result = await db.session.updateMany({
     where: { id: row.id, revokedAt: null },
-    data: { tokenHash: sessionTokenHash(nextToken), lastSeenAt: now },
+    data: { tokenHash: sessionTokenHash(nextToken), lastSeenAt: now, expiresAt },
   });
   return result.count === 1 ? nextToken : null;
 }

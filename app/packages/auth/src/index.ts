@@ -13,6 +13,7 @@ export {
   LAST_SEEN_THROTTLE_MS,
   loadWorkspacesForUser,
   revokeAllSessionsForUser,
+  renewSession,
   revokeSession,
   rotateSession,
   SESSION_ABSOLUTE_TTL_MS,
@@ -33,6 +34,8 @@ export {
 export {
   API_RATE_LIMIT,
   API_RATE_WINDOW_MS,
+  CORRECTION_SUBMIT_RATE_LIMIT,
+  CORRECTION_SUBMIT_RATE_WINDOW_MS,
   createRateLimiterFromEnv,
   enforceLoginRateLimit,
   enforceRegisterRateLimit,
