@@ -961,6 +961,41 @@ export async function listMyAttendance(input: {
   });
 }
 
+/**
+ * Ringkasan status presensi mobile: riwayat + sesi terbuka lintas hari
+ * (check-in kemarin yang belum check-out dalam window 48 jam).
+ */
+export async function getMyAttendanceOverview(input: {
+  ctx: TenantContext;
+  from?: string | undefined;
+  to?: string | undefined;
+}) {
+  const attendance = await listMyAttendance(input);
+  const office = await getActiveOffice(input.ctx);
+  const timezone = office?.timezone ?? "UTC";
+  const now = new Date();
+  const todayKey = zonedDateKey(now, timezone);
+  const lastAttendance = attendance[0] ?? null;
+  let openSession: (typeof attendance)[number] | null = null;
+  if (lastAttendance && lastAttendance.type === "CHECK_IN") {
+    const eventTime = lastAttendance.clientCapturedAt ?? lastAttendance.timestampServer;
+    const elapsed = now.getTime() - eventTime.getTime();
+    const sameWorkDate =
+      lastAttendance.workDate.toISOString().slice(0, 10) === todayKey;
+    const withinWindow =
+      elapsed >= 0 && elapsed <= OPEN_SESSION_MAX_HOURS * 3_600_000;
+    if (sameWorkDate || withinWindow) openSession = lastAttendance;
+  }
+  return {
+    attendance,
+    openSession,
+    lastAttendance,
+    requiresCheckout: openSession !== null,
+    timezone,
+    serverTime: now.toISOString(),
+  };
+}
+
 export async function listWorkspaceAttendance(input: {
   ctx: TenantContext;
   workspaceId: string;

@@ -462,6 +462,14 @@ class ApiClient {
     DateTime? from,
     DateTime? to,
   }) async {
+    final overview = await attendanceOverview(from: from, to: to);
+    return overview.attendance;
+  }
+
+  Future<AttendanceOverview> attendanceOverview({
+    DateTime? from,
+    DateTime? to,
+  }) async {
     final query = <String, String>{
       if (from != null) 'from': _dateOnly(from),
       if (to != null) 'to': _dateOnly(to),
@@ -470,10 +478,11 @@ class ApiClient {
         .replace(queryParameters: query.isEmpty ? null : query);
     final response = await _get(uri, headers: await _authHeaders());
     final json = _decodeObject(response);
-    return (json['attendance'] as List<dynamic>? ?? const [])
-        .whereType<Map<String, dynamic>>()
-        .map(AttendanceLog.fromJson)
-        .toList(growable: false);
+    return AttendanceOverview.fromJson(
+      json,
+      fromCache:
+          response.headers['x-absensi-offline-cache'] == '1',
+    );
   }
 
   Future<CorrectionRequest> submitCorrection({

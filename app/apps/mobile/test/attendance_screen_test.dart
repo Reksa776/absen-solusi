@@ -57,11 +57,13 @@ class AttendanceMock {
     this.checkInStatus = 201,
     this.checkInCode = '',
     this.attendance = const [],
+    this.overviewExtra = const {},
   });
 
   final int checkInStatus;
   final String checkInCode;
   final List<Map<String, dynamic>> attendance;
+  final Map<String, dynamic> overviewExtra;
   final List<http.Request> requests = [];
 
   late ApiClient client;
@@ -81,7 +83,10 @@ class AttendanceMock {
           return http.Response(jsonEncode({'office': officeJson}), 200);
         }
         if (path == '/api/attendance/me') {
-          return http.Response(jsonEncode({'attendance': attendance}), 200);
+          return http.Response(
+            jsonEncode({'attendance': attendance, ...overviewExtra}),
+            200,
+          );
         }
         if (path == '/api/attendance/check-in') {
           if (checkInStatus != 201) {
@@ -391,11 +396,11 @@ void main() {
     expect(find.text('Presensi Masuk'), findsNothing);
   });
 
-  testWidgets('lupa check-out kemarin lebih dari 24 jam tetap mengarahkan Presensi Keluar', (
+  testWidgets('lupa check-out kemarin kurang dari 24 jam tetap mengarahkan Presensi Keluar', (
     tester,
   ) async {
     final now = DateTime.now().toUtc();
-    final checkInAt = now.subtract(const Duration(hours: 30));
+    final checkInAt = now.subtract(const Duration(hours: 20));
     final mock = AttendanceMock(
       attendance: [
         {
@@ -409,6 +414,65 @@ void main() {
           'photoUrl': '',
         },
       ],
+    );
+    await mock.init();
+    await tester.pumpWidget(shell(HomeScreen(auth: mock.auth)));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Presensi Keluar'), findsOneWidget);
+    expect(find.text('Presensi Masuk'), findsNothing);
+  });
+
+  testWidgets('lupa check-out kemarin 24 sampai 48 jam tetap mengarahkan Presensi Keluar', (
+    tester,
+  ) async {
+    final now = DateTime.now().toUtc();
+    final checkInAt = now.subtract(const Duration(hours: 36));
+    final mock = AttendanceMock(
+      attendance: [
+        {
+          'id': 'a1',
+          'type': 'CHECK_IN',
+          'workDate': checkInAt.toIso8601String().substring(0, 10),
+          'timestampServer': checkInAt.toIso8601String(),
+          'distanceMeters': 3,
+          'accuracyMeters': 5,
+          'isSuspicious': false,
+          'photoUrl': '',
+        },
+      ],
+    );
+    await mock.init();
+    await tester.pumpWidget(shell(HomeScreen(auth: mock.auth)));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Presensi Keluar'), findsOneWidget);
+    expect(find.text('Presensi Masuk'), findsNothing);
+    expect(find.byKey(const Key('attendance-prev-session')), findsOneWidget);
+  });
+
+  testWidgets('field openSession dari server memprioritaskan Presensi Keluar', (
+    tester,
+  ) async {
+    final checkInAt = DateTime.now()
+        .toUtc()
+        .subtract(const Duration(hours: 30));
+    final openSession = {
+      'id': 'a1',
+      'type': 'CHECK_IN',
+      'workDate': checkInAt.toIso8601String().substring(0, 10),
+      'timestampServer': checkInAt.toIso8601String(),
+      'distanceMeters': 3,
+      'accuracyMeters': 5,
+      'isSuspicious': false,
+      'photoUrl': '',
+    };
+    final mock = AttendanceMock(
+      overviewExtra: {
+        'openSession': openSession,
+        'lastAttendance': openSession,
+        'requiresCheckout': true,
+      },
     );
     await mock.init();
     await tester.pumpWidget(shell(HomeScreen(auth: mock.auth)));
@@ -445,6 +509,8 @@ void main() {
 
     await tester.tap(find.byKey(const Key('attendance-submit')));
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('home-mode-save')));
+    await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('accuracy-warning')), findsOneWidget);
     expect(
@@ -467,6 +533,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('attendance-submit')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('home-mode-save')));
     await tester.pumpAndSettle();
     expect(find.text('Izin lokasi ditolak.'), findsOneWidget);
     expect(
@@ -500,6 +568,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('attendance-submit')));
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('home-mode-save')));
+    await tester.pumpAndSettle();
     expect(find.byKey(const Key('mock-warning')), findsOneWidget);
     expect(
       mock.requests.any(
@@ -531,6 +601,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('attendance-submit')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('home-mode-save')));
     await tester.pumpAndSettle();
 
     expect(location.calls, 1);
@@ -599,6 +671,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('attendance-submit')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('home-mode-save')));
     await tester.pumpAndSettle();
     expect(find.text('Anda berada di luar radius kantor.'), findsWidgets);
   });

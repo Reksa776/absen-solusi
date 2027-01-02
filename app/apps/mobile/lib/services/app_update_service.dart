@@ -475,6 +475,15 @@ class AppUpdateService {
       if (cancelToken?.isCancelled ?? false) {
         throw const AppUpdateException('Unduhan dibatalkan.');
       }
+      final base = _baseForUri(uri);
+      final isFallback = _activeBase.isNotEmpty && base != _activeBase;
+      if (isFallback && !await _baseHasRelease(base, info)) {
+        lastError = AppUpdateException(
+          'Server cadangan ($base) belum memuat rilis '
+          '${info.latestVersion} build ${info.buildNumber}.',
+        );
+        continue;
+      }
       try {
         final file = await _downloadFrom(
           info,
@@ -482,20 +491,22 @@ class AppUpdateService {
           onProgress: onProgress,
           cancelToken: cancelToken,
         );
-        for (final base in _bases) {
-          if (uri.toString().startsWith('$base/')) {
-            _activeBase = base;
-            break;
-          }
-        }
+        if (base.isNotEmpty) _activeBase = base;
         return file;
       } on _DownloadCancelled {
         throw const AppUpdateException('Unduhan dibatalkan.');
       } on AppUpdateException catch (error) {
-        // Termasuk status HTTP non-200 dan kegagalan integritas; status HTTP
-        // boleh failover, tetapi kegagalan integritas langsung dilaporkan.
-        if (error.message.startsWith('Verifikasi SHA-256')) rethrow;
         if (error.message.contains('tidak lengkap')) rethrow;
+        if (error.message.startsWith('Verifikasi SHA-256')) {
+          // Server utama yang memberi manifest wajib cocok hash-nya. Server
+          // cadangan bisa masih menyimpan rilis lama; lewati dan lanjut.
+          if (!isFallback) rethrow;
+          lastError = AppUpdateException(
+            'Server cadangan ($base) menyimpan APK yang berbeda dengan rilis '
+            '${info.latestVersion} build ${info.buildNumber}.',
+          );
+          continue;
+        }
         lastError = error;
       } catch (_) {
         lastError = const AppUpdateException(
@@ -507,6 +518,40 @@ class AppUpdateService {
     throw const AppUpdateException(
       'Unduhan gagal. Periksa koneksi lalu coba lagi.',
     );
+  }
+
+  /// Basis URL asal sebuah kandidat unduhan; string kosong bila URL absolut
+  /// yang tidak cocok dengan basis mana pun.
+  String _baseForUri(Uri uri) {
+    for (final base in _bases) {
+      if (uri.toString().startsWith('$base/')) return base;
+    }
+    return '';
+  }
+
+  /// True bila manifest server cadangan cocok dengan rilis yang diminta.
+  /// Bila manifest tidak bisa dibaca, unduhan tetap dicoba (pemeriksaan akhir
+  /// tetap memakai SHA-256).
+  Future<bool> _baseHasRelease(String base, AppVersionInfo info) async {
+    if (base.isEmpty || info.sha256.isEmpty) return true;
+    try {
+      final response = await _client
+          .get(
+            Uri.parse('$base$_releasePath'),
+            headers: const {'accept': 'application/json'},
+          )
+          .timeout(requestTimeout);
+      if (response.statusCode != 200 && response.statusCode != 201) {
+        return true;
+      }
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map<String, dynamic>) return true;
+      final candidate = AppVersionInfo.fromJson(decoded);
+      if (candidate.sha256.isEmpty) return true;
+      return candidate.sha256 == info.sha256;
+    } catch (_) {
+      return true;
+    }
   }
 
   Future<File> _downloadFrom(

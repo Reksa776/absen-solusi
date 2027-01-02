@@ -250,6 +250,63 @@ void main() {
     expect(hosts, ['public.test', 'local.test']);
   });
 
+  test('server cadangan dengan rilis lama dilewati tanpa diunduh', () async {
+    final newPayload = List<int>.filled(2048, 9);
+    final oldPayload = List<int>.filled(1024, 3);
+    final newDigest = sha256.convert(newPayload).toString();
+    final oldDigest = sha256.convert(oldPayload).toString();
+    final paths = <String>[];
+    final client = MockClient((request) async {
+      paths.add('${request.url.host}${request.url.path}');
+      if (request.url.host == 'public.test') {
+        if (request.url.path == '/api/mobile/app-release') {
+          return http.Response(
+            jsonEncode({
+              'latestVersion': '1.2.0',
+              'buildNumber': 5,
+              'downloadUrl': '/api/mobile/apk/latest',
+              'sha256': newDigest,
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 503);
+      }
+      if (request.url.path == '/api/mobile/app-release') {
+        return http.Response(
+          jsonEncode({
+            'latestVersion': '1.1.0',
+            'buildNumber': 4,
+            'downloadUrl': '/api/mobile/apk/latest',
+            'sha256': oldDigest,
+          }),
+          200,
+        );
+      }
+      return http.Response.bytes(oldPayload, 200);
+    });
+    final service = AppUpdateService(
+      baseUrl: 'https://public.test',
+      fallbackBaseUrl: 'http://local.test',
+      client: client,
+      cacheDirectory: () async => directory,
+    );
+
+    final info = await service.latest();
+    await expectLater(
+      service.download(info),
+      throwsA(
+        isA<AppUpdateException>().having(
+          (error) => error.message,
+          'message',
+          contains('belum memuat rilis'),
+        ),
+      ),
+    );
+    // APK lama di server cadangan tidak boleh diunduh sama sekali.
+    expect(paths, isNot(contains('local.test/api/mobile/apk/latest')));
+  });
+
   test('verifikasi SHA-256 cocok menerima APK', () async {
     final payload = List<int>.generate(4096, (index) => (index * 7) % 256);
     final digest = sha256.convert(payload).toString();

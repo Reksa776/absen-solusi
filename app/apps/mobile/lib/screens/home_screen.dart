@@ -125,6 +125,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   List<OfficeLocation> _offices = const [];
   List<AttendanceLog> _history = const [];
   List<AttendanceLog> _today = const [];
+  AttendanceLog? _serverOpenSession;
+  bool _forceCheckout = false;
+  int _loadGeneration = 0;
   WorkSchedule? _schedule;
   MemberDevice? _device;
   bool _refreshingDevice = false;
@@ -242,6 +245,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _load({bool silent = false}) async {
+    final generation = ++_loadGeneration;
     if (!silent) {
       setState(() {
         _loading = true;
@@ -251,16 +255,48 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     try {
       final results = await Future.wait([
         widget.auth.api.activeOffices(),
-        widget.auth.api.attendanceHistory(),
+        widget.auth.api.attendanceOverview(),
         widget.auth.api.myWfh(),
         widget.auth.api.myBroadcasts(),
         widget.auth.api.myWarningLetters(),
         widget.auth.api.todayWorkPlan(),
       ]);
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
+      final overview = results[1] as AttendanceOverview;
       setState(() {
         _offices = results[0] as List<OfficeLocation>;
-        _history = results[1] as List<AttendanceLog>;
+        if (overview.fromCache) {
+          // Snapshot offline bisa lebih lama dari aksi lokal terbaru. Gabungkan
+          // agar openSession/pending check-out terbaru tidak tertimpa cache.
+          final merged = <String, AttendanceLog>{
+            for (final row in overview.attendance) row.id: row,
+          };
+          for (final row in _history) {
+            final existing = merged[row.id];
+            if (existing == null || row.eventTime.isAfter(existing.eventTime)) {
+              merged[row.id] = row;
+            }
+          }
+          _history = merged.values.toList(growable: false)
+            ..sort((left, right) => right.eventTime.compareTo(left.eventTime));
+          final cachedOpen = overview.openSession ??
+              (overview.requiresCheckout == true &&
+                      overview.lastAttendance?.isCheckIn == true
+                  ? overview.lastAttendance
+                  : null);
+          if (cachedOpen != null &&
+              (_serverOpenSession == null ||
+                  cachedOpen.eventTime.isAfter(_serverOpenSession!.eventTime))) {
+            _serverOpenSession = cachedOpen;
+          }
+        } else {
+          _history = overview.attendance;
+          _serverOpenSession = overview.openSession ??
+              (overview.requiresCheckout == true &&
+                      overview.lastAttendance?.isCheckIn == true
+                  ? overview.lastAttendance
+                  : null);
+        }
         _today = _history.where(_isToday).toList(growable: false);
         _wfhRequests = results[2] as List<WfhRequest>;
         _wfhToday = _wfhRequests.any(
@@ -450,7 +486,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     for (final log in _history) {
       final at = log.eventTime;
       final sameDay = _isSameDay(at, now);
-      // Sertakan log hari ini dan sesi overnight yang masih relevan (<= 24 jam)
+      // Sertakan log hari ini dan sesi overnight yang masih relevan (<= 48 jam)
       // agar check-out yang menutup sesi kemarin tetap dihitung sebagai terakhir.
       if (sameDay || _withinActiveWindow(at, now)) {
         items.add((
@@ -479,16 +515,63 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   String get _nextAction {
     final items = _attendanceEvents;
-    if (items.isEmpty) return 'CHECK_IN';
+    final latest = items.isEmpty ? null : items.last;
+    // openSession dari server adalah sumber kebenaran untuk sesi lintas hari,
+    // kecuali sudah ada check-out lokal yang lebih baru darinya.
+    final serverOpen = _serverOpenSession;
+    if (serverOpen != null) {
+      final closedByLocal = latest != null &&
+          latest.type == 'CHECK_OUT' &&
+          latest.at.isAfter(serverOpen.eventTime);
+      if (!closedByLocal) return 'CHECK_OUT';
+    }
+    // Penolakan 409 OPEN_SESSION_CHECKOUT_REQUIRED tidak boleh mereset CTA
+    // kembali ke Presensi Masuk sebelum sesi ditutup.
+    if (_forceCheckout) return 'CHECK_OUT';
+    if (latest == null) return 'CHECK_IN';
     // Sesi terakhir yang sudah keluar membuka siklus presensi berikutnya.
-    return items.last.type == 'CHECK_IN' ? 'CHECK_OUT' : 'CHECK_IN';
+    return latest.type == 'CHECK_IN' ? 'CHECK_OUT' : 'CHECK_IN';
   }
 
   ({String type, DateTime at, String workMode, String? reason})?
   get _openSession {
+    if (_nextAction != 'CHECK_OUT') return null;
     final items = _attendanceEvents;
-    if (items.isEmpty || items.last.type != 'CHECK_IN') return null;
-    return items.last;
+    if (items.isNotEmpty && items.last.type == 'CHECK_IN') return items.last;
+    final serverOpen = _serverOpenSession;
+    if (serverOpen != null) {
+      return (
+        type: 'CHECK_IN',
+        at: serverOpen.eventTime,
+        workMode: serverOpen.workMode,
+        reason: serverOpen.outOfTownReason,
+      );
+    }
+    AttendanceLog? latestCheckIn;
+    for (final log in _history) {
+      if (!log.isCheckIn) continue;
+      if (latestCheckIn == null ||
+          log.eventTime.isAfter(latestCheckIn.eventTime)) {
+        latestCheckIn = log;
+      }
+    }
+    if (latestCheckIn != null) {
+      return (
+        type: 'CHECK_IN',
+        at: latestCheckIn.eventTime,
+        workMode: latestCheckIn.workMode,
+        reason: latestCheckIn.outOfTownReason,
+      );
+    }
+    if (_forceCheckout) {
+      return (
+        type: 'CHECK_IN',
+        at: DateTime.now().toUtc(),
+        workMode: _workMode,
+        reason: _outOfTown ? _outOfTownReason : null,
+      );
+    }
+    return null;
   }
 
   ({String workMode, String? reason})? get _activeSessionMode {
@@ -796,6 +879,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             recorded,
           ];
           _today = _history.where(_isToday).toList(growable: false);
+          if (action == 'CHECK_OUT') {
+            _serverOpenSession = null;
+            _forceCheckout = false;
+          } else {
+            _serverOpenSession = recorded;
+          }
         });
       }
       unawaited(
@@ -818,6 +907,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       );
       await _load();
     } on ApiException catch (error) {
+      if (error.code == 'OPEN_SESSION_CHECKOUT_REQUIRED') {
+        if (!mounted) return;
+        setState(() {
+          _forceCheckout = true;
+          _error = messageForApiError(error);
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text(
+              'Sesi kemarin belum check-out. Tekan Presensi Keluar untuk menutup sesi tersebut.',
+            ),
+            action: SnackBarAction(
+              label: 'Revisi',
+              onPressed: _openCorrection,
+            ),
+          ),
+        );
+        return;
+      }
       // Gangguan server sementara (5xx/408) atau kedua endpoint gagal tetap
       // disimpan ke antrean offline; penolakan validasi tetap ditampilkan.
       if (error.statusCode >= 500 || error.statusCode == 408) {
@@ -2383,21 +2491,38 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ),
                   const SizedBox(width: 5),
                   Expanded(
-                    child: Text(
-                      'Sesi kemarin belum check-out '
-                      '(${_shortDate(dateTimeInZone(previousSessionAt, zone))} · '
-                      '${_timeText(dateTimeInZone(previousSessionAt, zone))}). '
-                      'Tekan Presensi Keluar untuk menutup sesi tersebut.',
-                      key: const Key('attendance-prev-session'),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 9.5,
-                        height: 1.25,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.yellowInk,
+                    child: InkWell(
+                      onTap: busy ? null : _startAttendance,
+                      child: Text(
+                        'Sesi kemarin belum check-out '
+                        '(${_shortDate(dateTimeInZone(previousSessionAt, zone))} · '
+                        '${_timeText(dateTimeInZone(previousSessionAt, zone))}). '
+                        'Tekan Presensi Keluar untuk menutup sesi tersebut.',
+                        key: const Key('attendance-prev-session'),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 9.5,
+                          height: 1.25,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.yellowInk,
+                        ),
                       ),
                     ),
+                  ),
+                  TextButton(
+                    key: const Key('attendance-prev-session-correction'),
+                    onPressed: busy ? null : _openCorrection,
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(0, 26),
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      foregroundColor: AppColors.yellowInk,
+                      textStyle: const TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    child: const Text('Revisi'),
                   ),
                 ],
               ),

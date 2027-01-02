@@ -181,6 +181,7 @@ export {
   ACCURACY_THRESHOLD_METERS,
   ATTENDANCE_PHOTO_URL_PREFIX,
   getActiveOffice,
+  getMyAttendanceOverview,
   haversineMeters,
   listActiveOffices,
   listMyAttendance,

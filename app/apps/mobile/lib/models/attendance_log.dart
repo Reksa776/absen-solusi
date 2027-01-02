@@ -105,3 +105,96 @@ class AttendanceLog {
   bool get isApprovalRejected => approvalStatus == 'REJECTED';
   String get label => isCheckIn ? 'Check-in' : 'Check-out';
 }
+
+/// Status presensi dari `GET /api/attendance/me`.
+/// Field sesi terbuka bisa hadir dengan beberapa nama agar tidak fallback
+/// diam-diam ke CHECK_IN bila server memakai penamaan berbeda.
+class AttendanceOverview {
+  const AttendanceOverview({
+    required this.attendance,
+    this.openSession,
+    this.lastAttendance,
+    this.requiresCheckout,
+    this.timezone,
+    this.fromCache = false,
+  });
+
+  factory AttendanceOverview.fromJson(
+    Map<String, dynamic> json, {
+    bool fromCache = false,
+  }) {
+    final rawAttendance = json['attendance'];
+    final attendance = rawAttendance is List
+        ? rawAttendance
+              .whereType<Map<String, dynamic>>()
+              .map(AttendanceLog.fromJson)
+              .toList(growable: false)
+        : const <AttendanceLog>[];
+    Map<String, dynamic>? asMap(dynamic value) =>
+        value is Map<String, dynamic> ? value : null;
+    final openRaw = asMap(json['openSession'] ?? json['open_session']);
+    final lastRaw = asMap(json['lastAttendance'] ?? json['last_attendance']);
+    final requiresRaw = json.containsKey('requiresCheckout')
+        ? json['requiresCheckout']
+        : json['requires_checkout'];
+    final hasOpenField =
+        json.containsKey('openSession') || json.containsKey('open_session');
+    final hasRequiresField =
+        json.containsKey('requiresCheckout') ||
+        json.containsKey('requires_checkout');
+    var openSession = openRaw == null
+        ? null
+        : AttendanceLog.fromJson(openRaw);
+    var lastAttendance = lastRaw == null
+        ? null
+        : AttendanceLog.fromJson(lastRaw);
+    if (lastAttendance == null && attendance.isNotEmpty) {
+      var latest = attendance.first;
+      for (final row in attendance.skip(1)) {
+        if (row.eventTime.isAfter(latest.eventTime)) latest = row;
+      }
+      lastAttendance = latest;
+    }
+    var requiresCheckout = requiresRaw is bool ? requiresRaw : null;
+    final now = DateTime.now().toUtc();
+    if (!hasOpenField && !hasRequiresField) {
+      // Server lama hanya mengirim daftar riwayat: turunkan dari kejadian
+      // terakhir dalam window 48 jam, bukan langsung CHECK_IN.
+      var latest = attendance.isEmpty ? null : attendance.first;
+      for (final row in attendance.skip(1)) {
+        if (latest == null || row.eventTime.isAfter(latest.eventTime)) {
+          latest = row;
+        }
+      }
+      final age = latest == null ? null : now.difference(latest.eventTime);
+      if (latest != null &&
+          latest.isCheckIn &&
+          age != null &&
+          age >= const Duration(minutes: -5) &&
+          age <= const Duration(hours: 48)) {
+        openSession = latest;
+        requiresCheckout = true;
+      } else {
+        requiresCheckout = false;
+      }
+    }
+    if (openSession == null && requiresCheckout == true) {
+      if (lastAttendance?.isCheckIn == true) openSession = lastAttendance;
+    }
+    return AttendanceOverview(
+      attendance: attendance,
+      openSession: openSession,
+      lastAttendance: lastAttendance,
+      requiresCheckout: requiresCheckout,
+      timezone: json['timezone'] as String?,
+      fromCache: fromCache,
+    );
+  }
+
+  final List<AttendanceLog> attendance;
+  final AttendanceLog? openSession;
+  final AttendanceLog? lastAttendance;
+  final bool? requiresCheckout;
+  final String? timezone;
+  final bool fromCache;
+}
