@@ -253,6 +253,19 @@ test("HTTP: check-in/out, status error, riwayat, audit, dan foto nyata", { timeo
   const ownAdmin = await get(`/api/workspaces/${tenantA.tenantId}/attendance`, tenantA.ownerToken);
   assert.equal(ownAdmin.response.status, 200);
   assert.equal(ownAdmin.body.attendance.length, 3);
+  assert.equal(typeof ownAdmin.body.date, "string");
+  assert.equal(typeof ownAdmin.body.timezone, "string");
+  for (const key of ["present", "absent", "leave", "permission", "holiday", "checkedOutCount"]) {
+    assert.equal(Number.isInteger(ownAdmin.body.breakdown[key]), true, `breakdown.${key}`);
+  }
+  assert.equal(ownAdmin.body.breakdown.checkedOutCount, 1);
+  assert.equal(ownAdmin.body.breakdown.present >= 1, true);
+  const checkOutRow = ownAdmin.body.attendance.find((row) => row.type === "CHECK_OUT");
+  assert.ok(checkOutRow);
+  assert.equal(typeof checkOutRow.timestampServer, "string");
+  assert.equal(typeof checkOutRow.officeName, "string");
+  assert.equal(typeof checkOutRow.distanceMeters, "number");
+  assert.equal(typeof checkOutRow.workMode, "string");
 
   const photoResponse = await fetch(`${baseUrl}${row.photoUrl}`, {
     headers: { authorization: `Bearer ${tenantA.ownerToken}`, connection: "close" },

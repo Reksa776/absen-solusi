@@ -1066,6 +1066,18 @@ table.data {
   color: #991b1b;
 }
 
+.badge--blue {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1e40af;
+}
+
+.badge--violet {
+  background: #f5f3ff;
+  border-color: #ddd6fe;
+  color: #5b21b6;
+}
+
 /* ---------- Buttons ---------- */
 
 .btn {
@@ -2607,6 +2619,106 @@ dialog.form-card::backdrop {
   border-color: var(--green-300, #86efac);
   background: var(--green-100, #dcfce7);
   color: var(--green-800, #14532d);
+}
+
+.quick-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-bottom: 1rem;
+}
+
+.quick-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.42rem 0.72rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-decoration: none;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.quick-tab:hover {
+  background: var(--table-head);
+  color: var(--ink);
+}
+
+.quick-tab--active,
+.quick-tab--active:hover {
+  border-color: var(--green-700);
+  background: var(--green-100);
+  color: var(--green-800);
+}
+
+.quick-tab-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.35rem;
+  height: 1.35rem;
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  background: var(--table-head);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.quick-tab--active .quick-tab-count {
+  background: var(--green-700);
+  color: #fff;
+}
+
+.att-cell {
+  vertical-align: top;
+}
+
+.att-time-row,
+.att-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.att-time {
+  font-family: var(--font-mono);
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.att-meta {
+  display: grid;
+  gap: 0.05rem;
+  margin-top: 0.35rem;
+}
+
+.att-meta-label {
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.att-meta-value {
+  font-size: 0.76rem;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.att-meta-note {
+  font-size: 0.72rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 1024px) {
